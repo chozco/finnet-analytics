@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use or fork this software, please cite it using the metadata below."
+type: software
+title: "finnet-analytics: Regulatory Balance-Sheet Pipelines and Anti-Leakage Ensemble Evaluation"
+abstract: "Regulatory banking panel connectors, mandatory cutoff-date anti-leakage guards, and Monte Carlo ensemble analytics driving finnet-core."
+authors:
+  - family-names: "Fernandez"
+    given-names: "Lucas"
+version: "0.1.0"
+date-released: "2026-12-25"
+license: "Apache-2.0"
+keywords:
+  - "quantitative-finance"
+  - "banking-supervision"
+  - "systemic-risk"
+  - "monte-carlo"
+  - "python"
