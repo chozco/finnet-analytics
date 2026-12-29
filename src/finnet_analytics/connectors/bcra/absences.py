@@ -7,7 +7,7 @@ import polars as pl
 from finnet_analytics.connectors.bcra.report import AbsentInstitution
 
 # Above any of these, the month cannot be used.
-LIMITS = {"assets": 0.01, "loans_given": 0.05, "loans_taken": 0.05}
+_LIMITS = {"assets": 0.01, "loans_given": 0.05, "loans_taken": 0.05}
 
 
 def _absent(totals: pl.DataFrame, exits: pl.DataFrame, period_date: date) -> list[AbsentInstitution]:
@@ -30,7 +30,7 @@ def _absent(totals: pl.DataFrame, exits: pl.DataFrame, period_date: date) -> lis
         AbsentInstitution(
             institution_id=row["institution_id"],
             last_period=row["period_date"],
-            **{name: float(row[name]) for name in LIMITS},
+            **{name: float(row[name]) for name in _LIMITS},
         )
         for row in last.iter_rows(named=True)
     ]
@@ -39,7 +39,7 @@ def _absent(totals: pl.DataFrame, exits: pl.DataFrame, period_date: date) -> lis
 def _shares(absent: list[AbsentInstitution], present: pl.DataFrame) -> dict[str, float]:
     """The last amounts of the absent, over the ones of the present plus those same ones. 0 if there is nothing."""
     shares = {}
-    for name in LIMITS:
+    for name in _LIMITS:
         # A loan with the wrong sign does not make anybody else lighter.
         missing = sum(max(getattr(bank, name), 0.0) for bank in absent)
         there = float(present[name].clip(lower_bound=0).sum())

@@ -4,23 +4,26 @@ from datetime import date
 from pathlib import Path
 
 import polars as pl
-from pydantic import ValidationError
 
 from finnet_analytics.connectors.bcra import accounts
-from finnet_analytics.connectors.bcra.absences import LIMITS, _absent, _shares
+from finnet_analytics.connectors.bcra.absences import _LIMITS, _absent, _shares
 from finnet_analytics.connectors.bcra.balances import _Balance, _balances, _belongs
 from finnet_analytics.connectors.bcra.files import TABLES, _read_sources
 from finnet_analytics.connectors.bcra.groups import _groups
 from finnet_analytics.connectors.bcra.report import BcraMonth, MonthRejectedError, MonthReport
 from finnet_analytics.connectors.groups import UNCLASSIFIED
 from finnet_analytics.contracts import InstitutionBalance, InstitutionMarginSnapshot
+from finnet_analytics.contracts.snapshot import problems_of_a_bank
 from finnet_analytics.cutoff import NoDataError, require_period
 
 # The accounts of the call are the same since then.
-FIRST_MONTH = date(1998, 6, 30)
+_FIRST_MONTH = date(1998, 6, 30)
 
 # A month with a larger gap between what was given and what was taken runs, with a flag (ADR-Connectors-0001).
 _LARGEST_GAP = 0.25
+
+# In thousands of pesos. The amounts are whole numbers: it is for whoever reads them as decimals.
+_TOLERANCE = 1e-06
 
 
 class BcraConnector:
@@ -34,8 +37,14 @@ class BcraConnector:
     """
 
     def __init__(self, data: Path, *, repo_collateral: bool, tables: Path = TABLES) -> None:
+        if type(repo_collateral) is not bool:
+            raise TypeError(f"repo_collateral must be a bool, not {type(repo_collateral).__name__}")
         sources = _read_sources(data, tables)
-        balances = sources.balances.filter(pl.col("period_date") >= FIRST_MONTH)
+        balances = sources.balances.filter(pl.col("period_date") >= _FIRST_MONTH)
+        # A bank that is about to open comes with one row, its number of branches. It has not reported a balance sheet.
+        of_the_balance = _belongs(accounts.ASSETS) | _belongs(accounts.LIABILITIES)
+        with_a_balance = balances.filter(of_the_balance).select("period_date", "institution_id").unique()
+        balances = balances.join(with_a_balance, on=["period_date", "institution_id"], how="semi")
         self._repo_collateral = repo_collateral
         self._origin = sources.origin
         self._editions = sources.editions
@@ -84,22 +93,16 @@ class BcraConnector:
             for bank in banks
             if bank.institution_id not in groups
         ]
-        # The banks that are right are checked too, so that the error says everything at once.
-        right = [bank for bank in banks if not bank.reasons and bank.institution_id in groups]
-        month = f"{period_date:%Y-%m}"
-        try:
-            snapshot = self._document(period_date, right, groups)
-        except ValidationError as error:
-            broken = [
-                line
-                for problem in error.errors()
-                # With the wrong banks out there may be fewer than two, and that is not a problem of the month.
-                if not (reasons and problem["type"] == "too_short")
-                for line in problem["msg"].split("\n")
-            ]
-            raise MonthRejectedError(month, (*reasons, *broken)) from error
+        reasons += [
+            f"{code} {bank.institution_id}: {what}"
+            for bank in banks
+            for code, what in problems_of_a_bank(bank.amounts, tolerance=_TOLERANCE)
+        ]
+        if len(banks) < 2:
+            reasons.append("TOO_FEW_INSTITUTIONS: a system has two or more")
         if reasons:
-            raise MonthRejectedError(month, tuple(reasons))
+            raise MonthRejectedError(f"{period_date:%Y-%m}", tuple(reasons))
+        snapshot = self._document(period_date, banks, groups)
 
         given = sum(bank.interbank_assets_total for bank in snapshot.institutions)
         taken = sum(bank.interbank_liabilities_total for bank in snapshot.institutions)
@@ -121,12 +124,20 @@ class BcraConnector:
     def save_month(self, folder: Path, period_date: date, cutoff_date: date) -> None:
         """Writes `AAAAMM.json`, which the engine reads, and `AAAAMM.report.json`. A rejected month writes nothing.
 
-        The report has amounts of banks by their code. `folder` is better one that git ignores.
+        The names do not say `repo_collateral`, and only the report does: use a folder for each of the two ways. The
+        report has amounts of banks by their code, so the folder is better one that git ignores.
         """
         month = self.load_month(period_date, cutoff_date)
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{period_date:%Y%m}.report.json").write_bytes(month.report.to_json())
-        (folder / f"{period_date:%Y%m}.json").write_bytes(month.snapshot.to_json())
+        written = {
+            folder / f"{period_date:%Y%m}.report.json": month.report.to_json(),
+            folder / f"{period_date:%Y%m}.json": month.snapshot.to_json(),
+        }
+        # First both with another name: if one cannot be written, there is no document without its report.
+        for path, content in written.items():
+            path.with_suffix(".part").write_bytes(content)
+        for path in written:
+            path.with_suffix(".part").replace(path)
 
     def _document(
         self, period_date: date, banks: list[_Balance], groups: dict[str, str]
@@ -136,7 +147,7 @@ class BcraConnector:
             period_date=period_date,
             currency="ARS",
             amount_unit=1000,
-            identity_tolerance=1e-06,
+            identity_tolerance=_TOLERANCE,
             source=self._origin,
             institutions=tuple(
                 InstitutionBalance(
@@ -150,7 +161,7 @@ class BcraConnector:
 
 
 def _too_many_absent(shares: dict[str, float]) -> list[str]:
-    if all(shares[name] <= limit for name, limit in LIMITS.items()):
+    if all(shares[name] <= limit for name, limit in _LIMITS.items()):
         return []
     said = ", ".join(f"{share:.2%} of the {name.replace('_', ' ')}" for name, share in shares.items())
     return [f"ABSENT_INSTITUTIONS: the absent banks had {said}"]
@@ -159,6 +170,6 @@ def _too_many_absent(shares: dict[str, float]) -> list[str]:
 def _what_there_is(totals: pl.DataFrame, period_date: date, cutoff_date: date) -> str:
     """It says nothing of the months after the cutoff, not even that there are."""
     if totals.is_empty():
-        return f"the BCRA has nothing from {FIRST_MONTH} to the cutoff {cutoff_date}"
+        return f"the BCRA has nothing from {_FIRST_MONTH} to the cutoff {cutoff_date}"
     first, last = totals["period_date"].min(), totals["period_date"].max()
     return f"the BCRA has nothing of {period_date}: up to the cutoff, there is from {first} to {last}"

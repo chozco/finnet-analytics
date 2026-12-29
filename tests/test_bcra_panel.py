@@ -66,6 +66,13 @@ def test_ac_025_the_months_that_come_out(panel):
     assert found == REJECTED
 
 
+def test_ac_012_every_bank_has_a_balance_sheet(panel):
+    # In four of these months there was a bank that had not opened, with its number of branches and nothing else.
+    for day, month in panel[0].items():
+        for bank in month.snapshot.institutions:
+            assert bank.external_assets + bank.interbank_assets_total > 0, (day, bank.institution_id)
+
+
 def test_ac_025_the_amounts_are_the_ones_of_the_panel_in_use(panel):
     if not PANEL:
         pytest.skip("FINNET_PANEL_DIR is not set")

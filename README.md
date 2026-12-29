@@ -46,7 +46,7 @@ month.report.absent  # 00303, whose last balance is of December 2017
 bcra.save_month(Path("data/interim/panel"), date(2018, 1, 31), date(2018, 1, 31))
 ```
 
-`repo_collateral` says if the securities that a bank received in repos are counted as its own. It has no default, because until 2017 it changes the results.
+`repo_collateral` says if the securities that a bank received in repos are counted as its own. It has no default, because until 2017 it changes the results. The files have the same names in both cases: save each one in its folder.
 
 **The report** says every adjustment, the banks that did not report and their weight, the edition of the groups, and the gap between the loans given and taken.
 
@@ -54,7 +54,7 @@ bcra.save_month(Path("data/interim/panel"), date(2018, 1, 31), date(2018, 1, 31)
 
 **What to say when these figures are published:**
 
-- They are the revised data, and not what was known at that date. In 26 editions, the first version of a month had the equity of the system up to 2 % away from the revised one, and the equity of one bank up to 43 %.
+- They are the revised data, and not what was known at that date. In 26 editions, the first version of a month had the equity of the system up to 2 % away from the revised one, and the equity of one bank up to 43 %. October 2026, the last month, is still a first version.
 - Banco Nación is between 50 and 65 % of the public banks. Whoever publishes that group is almost publishing one bank.
 - Before December 2010 there are no groups: every bank is "Sin clasificar".
 

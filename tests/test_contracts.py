@@ -248,9 +248,9 @@ def test_ac_001_each_rule_has_its_error(amounts, problem):
 
 def test_ac_001_an_institution_twice():
     document = json.loads(EXAMPLE)
-    document["institutions"].append(document["institutions"][1])
-    document["institutions"].append(document["institutions"][1])
-    assert problems_of(document) == ["DUPLICATE_INSTITUTION B2 on 2026-10-31: 3 times"]
+    for times in (2, 3):
+        document["institutions"].append(document["institutions"][1])
+        assert problems_of(document) == [f"DUPLICATE_INSTITUTION B2 on 2026-10-31: {times} times"]
 
 
 def test_ac_001_puts_may_be_more_than_the_securities():
@@ -296,6 +296,19 @@ def test_ac_002_at_the_limit_and_one_step_over(at_the_limit, over):
             InstitutionMarginSnapshot.from_json(json.dumps(document).encode())
         else:
             assert len(problems_of(document)) == 1
+
+
+@pytest.mark.parametrize(("epsilons", "accepted"), [(8, True), (9, False)])
+def test_ac_002_the_allowance_of_the_identity(epsilons, accepted):
+    # What is added is 128, 32, 64 and 32: a size of 256.
+    nothing = {name: 0.0 for name in InstitutionBalance.model_fields if not name.startswith("institution_")}
+    amounts = {"external_assets": 128.0, "external_deposits": 32.0, "interbank_liabilities_total": 64.0}
+    document = example_with(**nothing | amounts | {"equity": 32.0 + epsilons * 256 * EPSILON})
+    document["identity_tolerance"] = 0.0
+    if accepted:
+        InstitutionMarginSnapshot.from_json(json.dumps(document).encode())
+    else:
+        assert len(problems_of(document)) == 1
 
 
 def test_ac_002_decimals_that_are_not_exact():

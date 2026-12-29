@@ -6,7 +6,7 @@ import polars as pl
 import pytest
 
 from finnet_analytics.connectors.bcra import SourceFileError
-from finnet_analytics.connectors.bcra.groups import WORDS, _groups
+from finnet_analytics.connectors.bcra.groups import _WORDS, _groups
 
 NATIONAL, FOREIGN = "Bancos Locales de Capital Nacional", "BANCOS LOCALES DE CAPITAL EXTRANJERO"
 
@@ -78,10 +78,17 @@ TEXTS = {
 
 def test_ac_016_the_twelve_texts():
     rows = [(group, text) for group, texts in TEXTS.items() for text in texts]
-    assert len(rows) == len(WORDS) == 12
+    assert len(rows) == len(_WORDS) == 12
     day = date(2010, 12, 31)
     _, groups = groups_on(day, [(day, str(number), text) for number, (_, text) in enumerate(rows)])
     assert groups == {str(number): group for number, (group, _) in enumerate(rows)}
+
+
+def test_ac_019_a_bank_twice_in_an_edition():
+    rows = [*EDITIONS, (date(2020, 12, 31), "00034", NATIONAL)]
+    with pytest.raises(SourceFileError, match="2020-12-31 has 00034 more than once"):
+        groups_on(date(2020, 12, 31), rows)
+    assert groups_on(date(2020, 11, 30), rows)[1] == {"00034": "Privados nacionales"}
 
 
 def test_ac_019_a_text_that_is_not_known():

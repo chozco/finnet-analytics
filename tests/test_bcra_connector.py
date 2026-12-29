@@ -1,13 +1,14 @@
 """One month of the BCRA, from made-up files to its document and its report."""
 
+import copy
 import inspect
 import json
+import pickle
 import shutil
 from datetime import date
 
 import pytest
 from bcra_files import FOREIGN, NATIONAL, ORIGIN, PUBLIC, write_files
-from pydantic import ValidationError
 
 from finnet_analytics import CutoffViolationError, InvalidPeriodError, NoDataError
 from finnet_analytics.connectors import BcraConnector, MonthRejectedError, RegulatoryConnector
@@ -78,6 +79,12 @@ def test_ac_010_the_choice_has_no_default(tmp_path):
         BcraConnector(tmp_path)
 
 
+@pytest.mark.parametrize("choice", ["no", None, 0])
+def test_ac_010_the_choice_is_yes_or_no(tmp_path, choice):
+    with pytest.raises(TypeError, match="repo_collateral must be a bool"):
+        connector(tmp_path, repo_collateral=choice)
+
+
 def test_ac_010_the_choice_is_in_the_report(tmp_path):
     received = [*SMALL_SYSTEM, ("00001", "201101", 121015, 30), ("00001", "201101", 325171, -30)]
     for choice, government in [(False, 100.0), (True, 130.0)]:
@@ -90,26 +97,36 @@ def test_ac_010_the_choice_is_in_the_report(tmp_path):
 
 
 def test_ac_007_all_the_reasons_together(tmp_path):
-    # A has private credit of -40; B has more parts than assets, because of an account of -600; C is in no edition; and
-    # in January there was a fourth bank that is not here: 510 over 1.705 + 510, and 10 over 40 + 10.
+    # A has private credit of -40; B has more parts than assets, because of an account of -600; C is in no edition, and
+    # it has 60 more parts than assets too; and in January there was a fourth bank that is not here: 510 over
+    # 300 + 400 + 90 + 510 = 1.300, and 10 over 40 + 10.
     january = [*rows("201101", a=A, b=B), ("00004", "201101", 111015, 500), ("00004", "201101", 131442, 10)]
-    february = rows("201102", a=A | {131711: -40}, b=B | {180001: -600}, c=C)
-    february += [("00005", "201102", account, amount) for account, amount in {111015: 1000, 311711: -1000}.items()]
-    editions = {"201012": [*EDITIONS["201012"][:2], ("00005", PUBLIC)]}
+    c = {111015: 100, 131711: 50, 180001: -60, 311711: -40}
+    february = rows("201102", a=A | {131711: -40}, b=B | {180001: -600}, c=c)
+    editions = {"201012": EDITIONS["201012"][:2]}
     assert reasons(tmp_path, january + february, FEBRUARY, editions=editions) == [
-        "ABSENT_INSTITUTIONS: the absent banks had 23.02% of the assets, 20.00% of the loans given, "
+        "ABSENT_INSTITUTIONS: the absent banks had 39.23% of the assets, 20.00% of the loans given, "
         "0.00% of the loans taken",
         "NEGATIVE_AMOUNT 00001: private_credit is -40",
         "NO_GROUP 00003: it is not in the edition of 2010-12-31",
-        "HOLDINGS_EXCEED_ASSETS 00002 on 2011-02-28: by 600.0",
+        "HOLDINGS_EXCEED_ASSETS 00002: by 600",
+        "HOLDINGS_EXCEED_ASSETS 00003: by 60",
     ]
 
 
-def test_ac_007_one_right_bank_is_not_a_reason(tmp_path):
-    wrong = rows("201101", a=A | {131711: -40}, b=B)
-    assert reasons(tmp_path / "one", wrong) == ["NEGATIVE_AMOUNT 00001: private_credit is -40"]
-    (alone,) = reasons(tmp_path / "alone", rows("201101", b=B))
-    assert "at least 2 items" in alone
+def test_ac_007_two_problems_of_the_same_bank(tmp_path):
+    # C has credit of -10 and, without it, 200 in parts over assets of 130.
+    c = {111015: 100, 131711: -10, 121003: 100, 180001: -60, 311711: -40}
+    assert reasons(tmp_path, rows("201101", a=A, b=B, c=c)) == [
+        "NEGATIVE_AMOUNT 00003: private_credit is -10",
+        "HOLDINGS_EXCEED_ASSETS 00003: by 60",
+    ]
+
+
+def test_ac_007_what_follows_from_a_negative_total_is_not_another_reason(tmp_path):
+    # The securities are -40: that the ones at cost, 0, are more than that is the same problem.
+    c = {111015: 1000, 121112: -40, 311711: -900}
+    assert reasons(tmp_path, rows("201101", a=A, b=B, c=c)) == ["NEGATIVE_AMOUNT 00003: sovereign_securities is -40"]
 
 
 def test_ac_007_no_bank_is_taken_out(tmp_path):
@@ -119,10 +136,27 @@ def test_ac_007_no_bank_is_taken_out(tmp_path):
     ]
 
 
-def test_ac_007_the_cause_is_the_error_of_the_contract(tmp_path):
-    with pytest.raises(MonthRejectedError, match="HOLDINGS_EXCEED_ASSETS 00002") as error:
-        connector(tmp_path, rows("201101", a=A, b=B | {180001: -1})).load_month(JANUARY, JANUARY)
-    assert isinstance(error.value.__cause__, ValidationError)
+def test_ac_007_one_bank_is_not_a_system(tmp_path):
+    assert reasons(tmp_path, rows("201101", b=B)) == ["TOO_FEW_INSTITUTIONS: a system has two or more"]
+
+
+def test_ac_007_the_error_goes_through_another_process(tmp_path):
+    with pytest.raises(MonthRejectedError) as error:
+        connector(tmp_path, rows("201101", b=B)).load_month(JANUARY, JANUARY)
+    for again in (pickle.loads(pickle.dumps(error.value)), copy.copy(error.value)):
+        assert (str(again), again.month, again.reasons) == (str(error.value), "2011-01", error.value.reasons)
+
+
+def test_ac_012_a_bank_that_has_not_opened_yet(tmp_path):
+    # 999709 is its number of branches. It is not a balance sheet of zeros, which the engine would call insolvent.
+    before = [*SMALL_SYSTEM, ("00009", "201101", 999709, 3), ("00001", "201101", 999709, 80)]
+    bcra = connector(tmp_path / "before", before)
+    snapshot = bcra.load_snapshot(JANUARY, JANUARY)
+    assert [bank.institution_id for bank in snapshot.institutions] == ["00001", "00002", "00003"]
+    assert [bank.institution_id for bank in bcra.load_month(FEBRUARY, FEBRUARY).report.absent] == ["00003"]
+    # And if that is all that is left of a bank, it is absent.
+    after = connector(tmp_path / "after", [*SMALL_SYSTEM, ("00003", "201102", 999709, 3)])
+    assert [bank.institution_id for bank in after.load_month(FEBRUARY, FEBRUARY).report.absent] == ["00003"]
 
 
 @pytest.mark.parametrize(
@@ -200,6 +234,16 @@ def test_ac_015_an_exit_after_the_cutoff_is_not_there(tmp_path):
     assert len(closed.load_month(FEBRUARY, MARCH).report.absent) == 1
 
 
+def test_ac_015_the_error_does_not_say_it_either(tmp_path):
+    balances = [*rows("201101", a=A, b=B, c=A), *rows("201102", a=A, b=B)]
+    without = reasons(tmp_path / "without", balances, FEBRUARY)
+    later = reasons(tmp_path / "later", balances, FEBRUARY, exits=[("00003", "2011-04-20")])
+    assert without == later == [
+        "ABSENT_INSTITUTIONS: the absent banks had 33.33% of the assets, 50.00% of the loans given, "
+        "0.00% of the loans taken"
+    ]
+
+
 @pytest.mark.parametrize(
     ("given", "taken", "gap", "flagged"),
     [(50, 40, 0.25, False), (51, 40, 0.275, True), (30, 40, -0.25, False), (29, 40, -0.275, True), (0, 40, -1.0, True)],
@@ -253,4 +297,11 @@ def test_ac_021_the_two_files_or_none(tmp_path):
     with pytest.raises(MonthRejectedError):
         bcra.save_month(tmp_path / "another", april, april)
     assert len(list(folder.iterdir())) == 2
+
+    # The disk fails with the second one: what was there before stays, and there is no document without its report.
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    (folder / "201102.part").mkdir()
+    with pytest.raises(OSError):
+        bcra.save_month(folder, FEBRUARY, MARCH)
+    assert {name: (folder / name).read_bytes() for name in before} == before
     assert not (tmp_path / "another").exists()

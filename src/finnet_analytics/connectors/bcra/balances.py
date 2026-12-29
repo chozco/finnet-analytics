@@ -66,18 +66,13 @@ class _Balance:
     institution_id: str
     amounts: dict[str, int] = field(default_factory=dict)
     adjustments: list[Adjustment] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
 
     def note(self, rule: str, amount: int) -> None:
         self.adjustments.append(Adjustment(institution_id=self.institution_id, rule=rule, amount=float(amount)))
 
-    @property
-    def reasons(self) -> list[str]:
-        """What is negative after every adjustment. The contract only lets the equity be."""
-        return [
-            f"NEGATIVE_AMOUNT {self.institution_id}: {name} is {amount}"
-            for name, amount in self.amounts.items()
-            if amount < 0 and name != "equity"
-        ]
+    def reject(self, name: str, amount: int) -> None:
+        self.reasons.append(f"NEGATIVE_AMOUNT {self.institution_id}: {name} is {amount}")
 
 
 def _balances(month: pl.DataFrame, *, repo_collateral: bool) -> list[_Balance]:
@@ -93,10 +88,12 @@ def _balance(row: dict[str, int], repo_collateral: bool) -> _Balance:
 
     government = row["government"] + (row["government_in_repos"] if repo_collateral else 0)
     central_bank = row["central_bank"] + (row["central_bank_in_repos"] if repo_collateral else 0)
+    subtracted = max(-row["subtracted_from_government"], 0)
     government += row["subtracted_from_government"]
     if government < 0:
-        # What does not fit in the government goes against the central bank, as far as it goes.
-        netted = min(-government, max(central_bank, 0))
+        # What is subtracted and does not fit in the government goes against the central bank, as far as it goes. What
+        # was negative by itself does not.
+        netted = min(-government, max(central_bank, 0), subtracted)
         government, central_bank = government + netted, central_bank - netted
         if netted:
             bank.note("NET_SECURITIES", netted)
@@ -122,10 +119,11 @@ def _balance(row: dict[str, int], repo_collateral: bool) -> _Balance:
         private_credit = 0
 
     given, taken = row["loans_given"], row["loans_taken"]
-    if taken < 0 and _is_small(taken, assets, equity):
+    after_the_cash = assets
+    if taken < 0 and _is_small(taken, after_the_cash, equity):
         bank.note("CALL_RECLASSIFIED", -taken)
         assets, taken = assets - taken, 0
-    if given < 0 and _is_small(given, assets, equity):
+    if given < 0 and _is_small(given, after_the_cash, equity):
         bank.note("CALL_RECLASSIFIED", -given)
         assets, other_liabilities, given = assets - given, other_liabilities - given, 0
 
@@ -148,6 +146,13 @@ def _balance(row: dict[str, int], repo_collateral: bool) -> _Balance:
         "sovereign_securities_at_cost": min(row["government_at_cost"], max(government, 0)),
         "central_bank_puts": row["central_bank_puts"],
     }
+    for name, amount in bank.amounts.items():
+        # The contract only lets the equity be negative.
+        if amount < 0 and name != "equity":
+            bank.reject(name, amount)
+    if central_bank < 0 <= bank.amounts["central_bank_securities"]:
+        # The repos would hide it: a security that is negative is not corrected.
+        bank.reject("central_bank_securities, without the repos,", central_bank)
     return bank
 
 

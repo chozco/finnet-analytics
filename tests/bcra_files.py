@@ -77,14 +77,18 @@ MONTHS = [f"{year}{month:02d}" for year, months in [(2010, (9, 13)), (2011, (1, 
 WORDS = [PUBLIC, NATIONAL, FOREIGN, NON_BANK]
 
 
+# What happens in the last month of a draw. Most of them come out, and the rest are rejected for each of the reasons.
+KINDS = ["comes out"] * 6 + ["ABSENT_INSTITUTIONS", "NEGATIVE_AMOUNT", "HOLDINGS_EXCEED_ASSETS", "NO_GROUP", "nothing"]
+
+
 class Source(NamedTuple):
     balances: list[tuple[str, str, int, int]]
     editions: dict[str, list[tuple[str, str]]]
     exits: list[tuple[str, str]]
 
 
-def draw_source(seed: int) -> tuple[Source, date]:
-    """Sixteen months of six banks, and a cutoff that leaves months after it.
+def draw_source(seed: int) -> tuple[Source, date, str]:
+    """Sixteen months of six banks, a cutoff that leaves months after it, and what happens in the last one closed.
 
     `00004` stops reporting before the cutoff, and in half of the draws it closes after it. `00005` opens in April 2011,
     between two Decembers, and it is in the edition of that month.
@@ -94,23 +98,42 @@ def draw_source(seed: int) -> tuple[Source, date]:
     cutoff = _month_end(MONTHS[last]) + timedelta(days=rng.choice([0, 0, 10]))
     stops = rng.randrange(1, last)
     opens = MONTHS.index("201104")
+    kind = rng.choice(KINDS)
     there = {bank: MONTHS for bank in range(4)} | {4: MONTHS[:stops], 5: MONTHS[opens:]}
-    balances = [row for bank, months in there.items() for month in months for row in _bank(rng, bank, month)]
+    # The one that stops is small, and nobody misses it, or as large as the others.
+    small = {5} if kind == "ABSENT_INSTITUTIONS" else {4, 5}
+    balances = [
+        row for bank, months in there.items() for month in months for row in _bank(rng, bank, month, bank in small)
+    ]
+    wrong = {"NEGATIVE_AMOUNT": (131711, -(10**7)), "HOLDINGS_EXCEED_ASSETS": (180001, -(10**6))}
+    if kind in wrong:
+        balances = [row for row in balances if row[:3] != ("00002", MONTHS[last], 131711) or kind != "NEGATIVE_AMOUNT"]
+        balances.append(("00002", MONTHS[last], *wrong[kind]))
+    if kind == "nothing":
+        balances = [row for row in balances if row[1] != MONTHS[last]]
     rng.shuffle(balances)
     editions = {
         month: [(f"0000{bank}", rng.choice(WORDS)) for bank in banks]
-        for month, banks in {"201012": range(5), "201104": [0, 1, 2, 3, 5], "201112": [0, 1, 2, 3, 5]}.items()
+        # `00001` disappears from the editions, or `00004` does as soon as it stops reporting.
+        for month, banks in {
+            "201012": range(5),
+            "201104": [0, 1, 2, 3, 5, *([4] if stops > opens else [])],
+            "201112": [0, 1, 2, 3, 5],
+        }.items()
     }
-    # Closed after the cutoff, before it, or not in the table.
+    if kind == "NO_GROUP":
+        editions = {month: [row for row in banks if row[0] != "00001"] for month, banks in editions.items()}
+    # Closed after the cutoff, before it, or not in the table. The large one closes later, or it would not be absent.
     first_day_after = (cutoff - date(2010, 9, 30)).days + 1
-    days = rng.choice([first_day_after + rng.randrange(200)] * 2 + [rng.randrange(first_day_after), None])
+    after = first_day_after + rng.randrange(200)
+    days = after if kind == "ABSENT_INSTITUTIONS" else rng.choice([after, after, rng.randrange(first_day_after), None])
     exits = [] if days is None else [("00004", str(date(2010, 9, 30) + timedelta(days=days)))]
-    return Source(balances, editions, exits), cutoff
+    return Source(balances, editions, exits), cutoff, kind
 
 
-def _bank(rng: random.Random, bank: int, month: str) -> list[tuple[str, str, int, int]]:
-    """A balance sheet that closes. The two last banks are small: their absence is not a reason to reject a month."""
-    size = rng.randint(900, 1100) * (1 if bank > 3 else 1000)
+def _bank(rng: random.Random, bank: int, month: str, small: bool) -> list[tuple[str, str, int, int]]:
+    """A balance sheet that closes. The absence of a small one is not a reason to reject a month."""
+    size = rng.randint(900, 1100) * (1 if small else 1000)
     lends = bank < 2
     # The branches are now and then in debt, and there is an adjustment to write down.
     branches = rng.choice([0, 0, -1])
@@ -152,8 +175,9 @@ def alter_the_future_of(source: Source, cutoff_date: date, seed: int) -> Source:
 
     # The one that was absent reports again, another one opens, and there are months that were not there.
     later = [month for month in [*MONTHS, "201201", "201506"] if is_later(month)]
-    for bank in ["00004", "00005", "99999"]:
-        balances += _bank(rng, 4, rng.choice(later)) if bank == "00004" else [(bank, rng.choice(later), 111015, 7)]
+    balances = [row for row in balances if row[0] != "00004" or not is_later(row[1])]
+    balances += _bank(rng, 4, rng.choice(later), small=True)
+    balances.append(("99999", rng.choice(later), 111015, 7))
     for month in rng.sample(later, k=min(2, len(later))):
         words = [*WORDS, "Words that nobody knows"]
         editions[month] = [(f"0000{bank}", rng.choice(words)) for bank in rng.sample(range(6), k=4)]

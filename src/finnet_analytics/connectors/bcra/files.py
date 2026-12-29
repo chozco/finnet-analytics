@@ -60,7 +60,13 @@ def _read_sources(data: Path, tables: Path) -> _Sources:
     )
 
 
+def _must_be_there(path: Path) -> None:
+    if not path.is_file():
+        raise SourceFileError(f"{path} is missing")
+
+
 def _rows(table: Path) -> list[dict[str, str]]:
+    _must_be_there(table)
     with table.open(encoding="utf-8", newline="") as text:
         return list(csv.DictReader(text))
 
@@ -71,8 +77,7 @@ def _member(data: Path, file: dict[str, str]) -> Path:
 
 
 def _check(path: Path, sha256: str) -> None:
-    if not path.is_file():
-        raise SourceFileError(f"{path} is missing")
+    _must_be_there(path)
     with path.open("rb") as content:
         found = hashlib.file_digest(content, "sha256").hexdigest()
     if found != sha256:
@@ -80,14 +85,25 @@ def _check(path: Path, sha256: str) -> None:
 
 
 def _balances(path: Path) -> pl.DataFrame:
-    """Every account of every bank and month. An asset is positive, and a liability negative."""
+    """Every account of every bank and month. An asset is positive, and a liability negative.
+
+    An empty cell or a repeated row would come out as another figure, and the balance sheet would still close: the
+    equity is what is left. The fingerprint only says that the file is the one of the table.
+    """
     # The code of a bank is text: `00007` is not 7.
     columns = {"institution_id": pl.String, "month": pl.String, "account": pl.Int32, "amount": pl.Int64}
-    table = pl.read_csv(
-        path, separator="\t", has_header=False, new_columns=list(columns), schema_overrides=list(columns.values())
-    )
     period_date = pl.col("month").str.to_date("%Y%m").dt.month_end().alias("period_date")
-    return table.select("institution_id", period_date, "account", "amount")
+    try:
+        table = pl.read_csv(
+            path, separator="\t", has_header=False, new_columns=list(columns), schema_overrides=list(columns.values())
+        ).select("institution_id", period_date, "account", "amount")
+    except pl.exceptions.PolarsError as error:
+        raise SourceFileError(f"{path} cannot be read: {error}") from error
+    if empty := sum(table.null_count().row(0)) + (table["institution_id"] == "").sum():
+        raise SourceFileError(f"{path} has empty cells: {empty}")
+    if repeated := table.height - table.select("institution_id", "period_date", "account").unique().height:
+        raise SourceFileError(f"{path} has the same account of a bank and month more than once: {repeated}")
+    return table
 
 
 def _banks_of(path: Path, column: int) -> Iterator[tuple[str, str]]:
@@ -96,8 +112,8 @@ def _banks_of(path: Path, column: int) -> Iterator[tuple[str, str]]:
     A name may have quotation marks inside, and nobody escapes them: `"CAJA "CUENCA" LIMITADA"`. So the line is separated
     by its tabs, and not read as CSV.
     """
-    for line in path.read_bytes().decode("latin-1").splitlines():
-        cells = [cell.removeprefix('"').removesuffix('"').strip() for cell in line.split("\t")]
+    for line in path.read_bytes().decode("latin-1").split("\n"):
+        cells = [cell.removeprefix('"').removesuffix('"').strip() for cell in line.rstrip("\r").split("\t")]
         # The rows whose code starts with `A` are groups, and not banks.
         if cells == [""] or cells[0].startswith("A"):
             continue

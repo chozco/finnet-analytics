@@ -121,3 +121,53 @@ def test_ac_008_the_tables_say_what_they_should():
     exits = read("bcra-exits.csv")
     assert len({row["institution_id"] for row in exits}) == len(exits) == 93
     assert [(row["code_in_edition"], row["institution_id"]) for row in read("bcra-codes.csv")] == [("00515", "00131")]
+
+
+def rewrite_the_balances(folders, text):
+    """The same source with other balances, and their fingerprint in the table: a new edition with a mistake."""
+    member, table = folders.data / FILES[1], folders.tables / "bcra-files.csv"
+    before = hashlib.sha256(member.read_bytes()).hexdigest()
+    member.write_bytes(text.encode("latin-1"))
+    after = hashlib.sha256(member.read_bytes()).hexdigest()
+    table.write_text(table.read_text(encoding="utf-8").replace(before, after), encoding="utf-8")
+
+
+GOOD = '"00007"\t"201102"\t"111015"\t25\r\n'
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        (GOOD + '"00007"\t"201102"\t"311711"\t\r\n', "empty cells: 1"),
+        (GOOD + '"00007"\t"201102"\t"311711"\t""\r\n', "empty cells: 1"),
+        (GOOD + '"00007"\t"201102"\t"3117', "empty cells: 1"),
+        (GOOD + '"00007"\t"201102"\r\n', "empty cells: 2"),
+        (GOOD + '""\t"201102"\t"311711"\t-25\r\n', "empty cells: 1"),
+        (GOOD + '"00007"\t""\t"311711"\t-25\r\n', "cannot be read"),
+        (GOOD * 2, "the same account of a bank and month more than once: 1"),
+        (GOOD + GOOD.replace("25", "30"), "the same account of a bank and month more than once: 1"),
+        (GOOD + '"00007"\t"201113"\t"311711"\t-25\r\n', "cannot be read"),
+        (GOOD + '"00007"\t"201102"\t"311711"\t-25\t7\r\n', "cannot be read"),
+        (GOOD + '"00007"\t"201102"\t"311711"\t-25.5\r\n', "cannot be read"),
+    ],
+)
+def test_ac_008_a_row_that_would_be_another_figure(tmp_path, text, problem):
+    folders = write_files(tmp_path, BALANCES, {})
+    rewrite_the_balances(folders, GOOD)
+    assert _read_sources(*folders).balances.height == 1
+    rewrite_the_balances(folders, text)
+    with pytest.raises(SourceFileError, match=problem):
+        _read_sources(*folders)
+
+
+@pytest.mark.parametrize("table", ["bcra-files.csv", "bcra-codes.csv", "bcra-exits.csv"])
+def test_ac_008_a_table_that_is_missing(tmp_path, table):
+    folders = write_files(tmp_path, BALANCES, {})
+    (folders.tables / table).unlink()
+    with pytest.raises(SourceFileError, match=f"{table} is missing"):
+        _read_sources(*folders)
+
+
+def test_ec_006_a_character_that_python_takes_as_the_end_of_a_line(tmp_path):
+    folders = write_files(tmp_path, BALANCES, {"201012": [("00007", "Bancos\x85Públicos")]})
+    assert _read_sources(*folders).editions["description"].to_list() == ["Bancos\x85Públicos"]

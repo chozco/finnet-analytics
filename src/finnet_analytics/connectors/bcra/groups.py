@@ -8,7 +8,7 @@ from finnet_analytics.connectors.bcra.report import SourceFileError
 from finnet_analytics.connectors.groups import FOREIGN, NATIONAL, NON_BANK, PUBLIC
 
 # The words of the BCRA, in lower case. They changed between editions, and some are cut.
-WORDS = {
+_WORDS = {
     "bancos públicos": PUBLIC,
     "bancos públicos nacionales": PUBLIC,
     "bancos públicos provinciales": PUBLIC,
@@ -28,7 +28,7 @@ def _groups(editions: pl.DataFrame, period_date: date) -> tuple[date | None, dic
     """The edition that rules on a month, and the group of each of its banks. Nothing, if there is none that early.
 
     Raises:
-        SourceFileError: that edition says something of a bank that is not in the list.
+        SourceFileError: that edition has a bank twice, or says of it something that is not in the list.
     """
     known = editions.filter(pl.col("period_date") <= period_date)
     if known.is_empty():
@@ -36,7 +36,9 @@ def _groups(editions: pl.DataFrame, period_date: date) -> tuple[date | None, dic
     edition = known["period_date"].max()
     groups = {}
     for bank, words in known.filter(pl.col("period_date") == edition).select("institution_id", "description").rows():
-        if words.lower() not in WORDS:
+        if bank in groups:
+            raise SourceFileError(f"the edition of {edition} has {bank} more than once")
+        if words.lower() not in _WORDS:
             raise SourceFileError(f"the edition of {edition} says {words!r} of {bank}, and no group has those words")
-        groups[bank] = WORDS[words.lower()]
+        groups[bank] = _WORDS[words.lower()]
     return edition, groups

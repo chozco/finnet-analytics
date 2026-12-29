@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict
 
@@ -75,3 +76,7 @@ class MonthRejectedError(ValueError):
         super().__init__("\n".join([f"{month} cannot be used", *reasons]))
         self.month = month
         self.reasons = reasons
+
+    def __reduce__(self) -> tuple[type[Self], tuple[str, tuple[str, ...]]]:
+        # Python would build it again from the text alone, and a run in several processes would break.
+        return type(self), (self.month, self.reasons)

@@ -170,25 +170,60 @@ def test_ac_021_saved_and_read(tmp_path):
     assert json.loads((tmp_path / "panel/201103.report.json").read_bytes())["group_edition"] == "2011-03-31"
 
 
+def another_future(seed):
+    """January, with everything after it written again: more banks, other groups and other exits."""
+    rng = random.Random(seed)
+    banks = [f"{number:05d}" for number in rng.sample(range(500, 9000), k=9)] + ["44077", "00011"]
+    later = [f"{bank} 2011{rng.randint(2, 12):02d} 121003 {rng.randint(-99, 10**9)}" for bank in banks]
+    return {
+        "crisis": CRISIS.partition("00011 201102")[0] + " ".join(later),
+        "editions": {"201012": EDITIONS["201012"], "201102": {"00011": "?"}},
+        "exits": {"44077": f"2011-02-{rng.randint(1, 28):02d}", "00300": "2011-02-01"} if seed % 2 else {},
+    }
+
+
 def test_ac_022_another_future(tmp_path):
-    # January, with everything after it written again: more banks, other groups, and other exits.
     january = opened(tmp_path / "before").load_month(JANUARY, JANUARY)
-    past = CRISIS.partition("00011 201102")[0]
     for seed in range(20):
-        rng = random.Random(seed)
-        banks = [f"{rng.randrange(10**5):05d}" for _ in range(9)] + ["44077", "00011"]
-        later = " ".join(f"{bank} 201{rng.randint(102, 612)} 121003 {rng.randint(-99, 10**9)}" for bank in banks)
-        months = [row for row in later.split()[1::4] if not 1 <= int(row[4:]) <= 12]
-        for month in months:
-            later = later.replace(month, "201102")
-        other = opened(
-            tmp_path / str(seed),
-            crisis=past + later,
-            editions={"201012": EDITIONS["201012"], "201102": {"00011": "?"}},
-            exits={"44077": f"2011-02-{rng.randint(1, 28):02d}", "00300": "2011-02-01"} if seed % 2 else {},
-        ).load_month(JANUARY, JANUARY)
+        other = opened(tmp_path / str(seed), **another_future(seed)).load_month(JANUARY, JANUARY)
         assert other.report == january.report
         assert other.snapshot.institutions == january.snapshot.institutions
+
+
+def test_ac_023_a_leak_that_this_future_shows(tmp_path):
+    class HowManyMonths(BcraConnector):
+        def load_month(self, period_date, cutoff_date):
+            return super().load_month(period_date, cutoff_date), len(self._months)
+
+    found = set()
+    for seed in range(5):
+        write(tmp_path / str(seed), **another_future(seed))
+        leaky = HowManyMonths(tmp_path / str(seed), repo_collateral=False, tables=tmp_path / str(seed))
+        found.add(leaky.load_month(JANUARY, JANUARY)[1])
+    assert len(found) > 1
+
+
+@pytest.mark.parametrize(
+    ("account", "amount", "field"),
+    [("131711", -4, "private_credit"), ("321309", 4, "interbank_liabilities_total"), ("131442", -4, "interbank_assets")],
+)
+def test_ac_006_and_ac_007_around_the_limits(tmp_path, account, amount, field):
+    # With 8.010 of assets and 1.510 of equity, 4 is small for the first and not for the second: 3,775 is the limit.
+    def system(changed):
+        return f"""00011 201101 111015 8000 00011 201101 161003 10 00011 201101 311711 -6500 00011 201101 {account} {changed}
+        00300 201101 111015 500 00300 201101 311711 -300"""
+
+    three = amount * 3 // 4
+    month = opened(tmp_path / "small", crisis=system(three)).load_month(JANUARY, JANUARY)
+    assert [note.amount for note in month.report.adjustments] == [3]
+    with pytest.raises(MonthRejectedError, match=f"NEGATIVE_AMOUNT 00011: {field}.* is -4"):
+        opened(tmp_path / "large", crisis=system(amount)).load_month(JANUARY, JANUARY)
+
+
+def test_ac_011_where_it_comes_from(tmp_path):
+    snapshot = opened(tmp_path).load_snapshot(MARCH, MARCH)
+    assert snapshot.source.sha256 == hashlib.sha256((tmp_path / "raw/bcra/202610d.7z").read_bytes()).hexdigest()
+    assert (snapshot.source.retrieved_on, snapshot.currency, snapshot.amount_unit) == (date(2026, 12, 29), "ARS", 1000)
 
 
 def test_ac_001_to_ac_003_a_document_that_does_not_close(tmp_path):

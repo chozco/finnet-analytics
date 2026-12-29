@@ -269,6 +269,8 @@ def test_ac_006_the_order():
     assert adjustments_of(bank) == [("CASH_TO_LIABILITIES", 4_000_000.0), ("CALL_RECLASSIFIED", 9_000.0)]
     assert bank.amounts["external_assets"] == 20_009_000
     assert_it_closes(bank.amounts)
+    # The loans given are measured there too.
+    assert balance_of({131442: -9_000}, in_debt).reasons == []
     # The private credit is measured before, with the 16.000.000.
     assert balance_of({131711: -9_000}, in_debt).reasons == ["NEGATIVE_AMOUNT 00007: private_credit is -9000"]
 
@@ -295,3 +297,37 @@ def test_ac_007_securities_of_the_central_bank_that_were_negative():
         "NEGATIVE_AMOUNT 00007: sovereign_securities is -200",
         "NEGATIVE_AMOUNT 00007: central_bank_securities is -100",
     ]
+
+
+def test_ac_007_the_repos_do_not_hide_a_negative_security():
+    # -100 of the central bank and 1.000.000 in repos: the sum is positive, and the security is still wrong.
+    bank = balance_of({121605: -5_000_100})
+    assert bank.amounts["central_bank_securities"] == 999_900
+    assert bank.reasons == ["NEGATIVE_AMOUNT 00007: central_bank_securities, without the repos, is -100"]
+
+
+def test_ac_007_a_negative_government_by_itself_is_not_netted():
+    # Only what is subtracted goes against the central bank: here 50 of the 80 that are missing.
+    bank = balance_of({121003: -6_000_030, 121112: -50})
+    assert adjustments_of(bank) == [("NET_SECURITIES", 50.0)]
+    assert bank.reasons == ["NEGATIVE_AMOUNT 00007: sovereign_securities is -30"]
+
+
+def test_ac_007_the_two_loans_are_measured_on_the_same_assets():
+    # 20.000.000 allow 10.000. The 9.000 that the first one adds to the assets do not make room for the second.
+    base = LARGE | {161003: 9_010_001, 321309: 9_000}
+    assert balance_of({131442: -10_000, 161003: -1}, base).reasons == []
+    assert balance_of({131442: -10_001}, base).reasons == [
+        "NEGATIVE_AMOUNT 00007: interbank_assets_total is -10001"
+    ]
+
+
+def test_ac_007_exactly_at_the_limit_of_the_equity():
+    # 4.000.000 of equity allow 10.000, which is less than the assets do.
+    base = {111001: 30_000_000, 311711: -26_010_000}
+    bank = balance_of({321309: 10_000}, base)
+    assert bank.amounts["equity"] == 4_000_000
+    assert bank.reasons == []
+    bank = balance_of({321309: 10_000, 311711: -1}, base)
+    assert bank.amounts["equity"] == 3_999_999
+    assert bank.reasons == ["NEGATIVE_AMOUNT 00007: interbank_liabilities_total is -10000"]
