@@ -1,5 +1,7 @@
 """What goes with a month of the BCRA, and what can be wrong with it."""
 
+from datetime import date
+
 from pydantic import BaseModel, ConfigDict
 
 _FROZEN = ConfigDict(strict=True, extra="forbid", frozen=True)
@@ -16,6 +18,18 @@ class Adjustment(BaseModel):
     institution_id: str
     rule: str
     amount: float
+
+
+class AbsentInstitution(BaseModel):
+    """A bank that did not report, with what it had in its last balance sheet, in thousands of pesos."""
+
+    model_config = _FROZEN
+
+    institution_id: str
+    last_period: date
+    assets: float
+    loans_given: float
+    loans_taken: float
 
 
 class SourceFileError(ValueError):
