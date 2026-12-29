@@ -85,7 +85,9 @@ def test_ac_003_a_column_that_is_not_a_date(column):
 
 
 def test_ac_003_an_empty_date_is_not_dropped_in_silence():
-    with pytest.raises(InvalidPeriodError, match="2 rows without period_date"):
+    with pytest.raises(InvalidPeriodError, match="rows without period_date: 1$"):
+        filter_up_to_cutoff(panel(JUN, None, SEP), JUL)
+    with pytest.raises(InvalidPeriodError, match="rows without period_date: 2$"):
         filter_up_to_cutoff(panel(JUN, None, SEP, None), JUL)
 
 
@@ -170,15 +172,20 @@ def test_ec_004_a_window_that_crosses_the_year():
     assert window["period_date"].to_list() == months((2017, 12), (2020, 2))
 
 
-@pytest.mark.parametrize(("wrong", "error"), [(0, ValueError), (-3, ValueError), (True, TypeError), (1.5, TypeError), ("12", TypeError)])
+@pytest.mark.parametrize(
+    ("wrong", "error"),
+    [(0, ValueError), (-3, ValueError), (True, TypeError), (1.5, TypeError), ("12", TypeError)],
+)
 def test_ec_005_a_number_of_months_that_is_not_one(wrong, error):
     with pytest.raises(error, match="months"):
         window_up_to_cutoff(panel(JUN), JUN, months=wrong)
 
 
 def test_ec_005_a_window_that_starts_before_any_calendar():
+    whole = panel(date(1, 1, 31), date(1, 2, 28))
+    assert window_up_to_cutoff(whole, date(1, 2, 28), months=2).height == 2
     with pytest.raises(ValueError, match="months"):
-        window_up_to_cutoff(panel(JUN), JUN, months=12 * 3000)
+        window_up_to_cutoff(whole, date(1, 2, 28), months=3)
 
 
 def test_ec_005_the_months_are_asked_for():

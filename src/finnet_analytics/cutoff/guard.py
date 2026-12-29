@@ -34,7 +34,7 @@ def filter_up_to_cutoff(panel: pl.DataFrame, cutoff_date: date) -> pl.DataFrame:
         raise InvalidPeriodError(f"{PERIOD} is {panel.schema[PERIOD]}, and it must be Date")
     # A comparison would drop these rows without a word, and nobody can say if they are earlier or later.
     if empty := panel[PERIOD].null_count():
-        raise InvalidPeriodError(f"there are {empty} rows without {PERIOD}")
+        raise InvalidPeriodError(f"rows without {PERIOD}: {empty}")
 
     kept = panel.filter(pl.col(PERIOD) <= cutoff_date)
     if kept.is_empty():

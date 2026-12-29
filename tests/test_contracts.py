@@ -163,6 +163,13 @@ def test_ac_015_a_connector_asks_for_the_cutoff():
     assert "CutoffViolationError" in RegulatoryConnector.load_snapshot.__doc__
 
 
+def test_ac_012_a_system_has_at_least_two_institutions():
+    document = json.loads(EXAMPLE)
+    for left, accepted in [(2, True), (1, False), (0, False)]:
+        document["institutions"] = document["institutions"][:left]
+        assert type_accepts(document) is VALIDATOR.is_valid(document) is accepted
+
+
 def test_ac_012_an_error_names_the_field_and_not_the_amount():
     text = EXAMPLE.decode().replace('"external_assets": 100.0', '"external_assets": -98765.0', 1)
     with pytest.raises(ValidationError, match=r"institutions\.0\.external_assets") as error:
