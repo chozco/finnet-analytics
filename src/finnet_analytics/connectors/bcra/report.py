@@ -1,5 +1,22 @@
 """What goes with a month of the BCRA, and what can be wrong with it."""
 
+from pydantic import BaseModel, ConfigDict
+
+_FROZEN = ConfigDict(strict=True, extra="forbid", frozen=True)
+
+
+class Adjustment(BaseModel):
+    """What was changed in the balance sheet of a bank, and by how much, in thousands of pesos.
+
+    The rules are `NET_SECURITIES`, `CASH_TO_LIABILITIES`, `CREDIT_TO_ZERO` and `CALL_RECLASSIFIED`.
+    """
+
+    model_config = _FROZEN
+
+    institution_id: str
+    rule: str
+    amount: float
+
 
 class SourceFileError(ValueError):
     """A file is missing, is not the one of the table, or says something that the connector does not know."""
