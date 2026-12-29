@@ -41,6 +41,24 @@ _ASSETS = {
 }
 
 
+def _belongs(which: Accounts) -> pl.Expr:
+    def starts_with(codes: tuple[int, ...]) -> pl.Expr:
+        by_length: dict[int, list[int]] = {}
+        for code in codes:
+            by_length.setdefault(len(str(code)), []).append(code)
+        # An account has six digits.
+        return reduce(or_, [(pl.col("account") // 10 ** (6 - n)).is_in(same) for n, same in by_length.items()])
+
+    return starts_with(which.starts) & ~starts_with(which.without) if which.without else starts_with(which.starts)
+
+
+# Made once: every month adds the same accounts.
+_SUMS = [
+    *(pl.col("amount").filter(_belongs(which)).sum().alias(name) for name, which in _ASSETS.items()),
+    *((-pl.col("amount").filter(_belongs(which)).sum()).alias(name) for name, which in _LIABILITIES.items()),
+]
+
+
 @dataclass
 class _Balance:
     """One bank: its amounts, with the names of the contract, and what was done to get there."""
@@ -64,25 +82,8 @@ class _Balance:
 
 def _balances(month: pl.DataFrame, *, repo_collateral: bool) -> list[_Balance]:
     """The balance of each bank of a month, ordered by its code."""
-    sums = month.group_by("institution_id").agg(_sums()).sort("institution_id")
+    sums = month.group_by("institution_id").agg(_SUMS).sort("institution_id")
     return [_balance(row, repo_collateral) for row in sums.iter_rows(named=True)]
-
-
-def _sums() -> list[pl.Expr]:
-    added = [pl.col("amount").filter(_belongs(which)).sum().alias(name) for name, which in _ASSETS.items()]
-    turned = [(-pl.col("amount").filter(_belongs(which)).sum()).alias(name) for name, which in _LIABILITIES.items()]
-    return added + turned
-
-
-def _belongs(which: Accounts) -> pl.Expr:
-    def starts_with(codes: tuple[int, ...]) -> pl.Expr:
-        by_length: dict[int, list[int]] = {}
-        for code in codes:
-            by_length.setdefault(len(str(code)), []).append(code)
-        # An account has six digits.
-        return reduce(or_, [(pl.col("account") // 10 ** (6 - n)).is_in(same) for n, same in by_length.items()])
-
-    return starts_with(which.starts) & ~starts_with(which.without) if which.without else starts_with(which.starts)
 
 
 def _balance(row: dict[str, int], repo_collateral: bool) -> _Balance:

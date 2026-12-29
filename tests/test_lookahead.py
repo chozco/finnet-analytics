@@ -2,7 +2,10 @@
 
 import dataclasses
 import functools
+import itertools
+import json
 import re
+import shutil
 import types
 from calendar import monthrange
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -11,12 +14,14 @@ from typing import Any, NewType, Protocol, TypeVar
 
 import polars as pl
 import pytest
+from bcra_files import MONTHS, alter_the_future_of, draw_source, write_files
 from lookahead import alter_the_future, assert_ignores_the_future, draw, functions_of, modules_of, read
 from pydantic import BaseModel
 
 import finnet_analytics
 from finnet_analytics import filter_up_to_cutoff, require_period, window_up_to_cutoff
-from finnet_analytics.connectors import SyntheticConnector
+from finnet_analytics.connectors import BcraConnector, MonthRejectedError, SyntheticConnector
+from finnet_analytics.connectors.bcra import BcraMonth
 from finnet_analytics.contracts import InstitutionBalance, InstitutionMarginSnapshot
 
 DRAWS = range(300)
@@ -44,6 +49,45 @@ CASES = {
     "finnet_analytics.cutoff.guard.filter_up_to_cutoff": filter_up_to_cutoff,
     "finnet_analytics.cutoff.guard.require_period": the_first_month_can_be_asked_for,
     "finnet_analytics.cutoff.guard.window_up_to_cutoff": functools.partial(window_up_to_cutoff, months=2),
+}
+
+
+# The same for the connectors that read files. Each one takes the connector, already open over the files of a draw.
+
+
+def what_can_be_compared(snapshot: InstitutionMarginSnapshot) -> dict[str, object]:
+    # The fingerprint is the one of the whole file, and it changes with any byte, also of the future.
+    return snapshot.model_dump(exclude={"source": {"sha256"}})
+
+
+def two_months(cutoff_date: date) -> list[date]:
+    """The last one closed, and one of before: what happened between the two is known, and it is after the month."""
+    last = last_month_closed(cutoff_date)
+    return [last, last_month_closed(last - timedelta(days=60))]
+
+
+def bcra_snapshots(connector, cutoff_date):
+    return what_can_be_compared(connector.load_snapshot(last_month_closed(cutoff_date), cutoff_date))
+
+
+def bcra_months(connector, cutoff_date):
+    months = [connector.load_month(month, cutoff_date) for month in two_months(cutoff_date)]
+    return [(what_can_be_compared(month.snapshot), month.report) for month in months]
+
+
+def bcra_saved(connector, cutoff_date, *, folder):
+    shutil.rmtree(folder, ignore_errors=True)
+    connector.save_month(folder, last_month_closed(cutoff_date), cutoff_date)
+    written = {path.name: json.loads(path.read_bytes()) for path in sorted(folder.iterdir())}
+    for document in written.values():
+        document.get("source", {}).pop("sha256", None)
+    return written
+
+
+CASES_WITH_FILES = {
+    "finnet_analytics.connectors.bcra.connector.BcraConnector.load_month": bcra_months,
+    "finnet_analytics.connectors.bcra.connector.BcraConnector.load_snapshot": bcra_snapshots,
+    "finnet_analytics.connectors.bcra.connector.BcraConnector.save_month": bcra_saved,
 }
 
 
@@ -212,7 +256,7 @@ def broken_rules(modules, cases) -> list[str]:
 def test_ac_010_every_public_function_follows_the_rule():
     modules = list(modules_of(finnet_analytics))
     assert {"finnet_analytics.cutoff.guard", "finnet_analytics.connectors.base"} <= {m.__name__ for m in modules}
-    assert broken_rules(modules, CASES) == []
+    assert broken_rules(modules, [*CASES, *CASES_WITH_FILES]) == []
 
 
 Snapshots = Mapping[date, InstitutionMarginSnapshot]
@@ -352,6 +396,10 @@ def test_ac_010_wherever_it_is_written():
     class Interface(Protocol):
         def load(self, cutoff_date: date) -> pl.DataFrame: ...
 
+    class Frozen(BaseModel, frozen=True):
+        # It has a `__hash__` that pydantic wrote.
+        name: str
+
     @functools.lru_cache
     def remembered(panel: pl.DataFrame) -> float: ...
 
@@ -364,6 +412,7 @@ def test_ac_010_wherever_it_is_written():
         remembered=remembered,
         decorated=decorator(table_alone),
         Holder=Holder,
+        Frozen=Frozen,
         fixed=functools.partial(table_alone),
         _hidden=without_types,
     )
@@ -419,3 +468,119 @@ def first_month(source, cutoff_date, *, honest):
 def test_ac_009_a_connector_that_looks_ahead_is_caught():
     assert draws_that_differ(functools.partial(first_month, honest=True)) == 0
     assert draws_that_differ(functools.partial(first_month, honest=False)) == 5
+
+
+# Plan 008: the connector of the BCRA, with its three sources altered
+
+
+def two_connectors(folder, seed, kind=BcraConnector):
+    """The same connector over the files of a draw and over the ones with another future, and the cutoff."""
+    source, cutoff = draw_source(seed)
+    pair = []
+    for name, version in [("as_it_was", source), ("altered", alter_the_future_of(source, cutoff, seed))]:
+        data, tables = write_files(folder / f"{seed}_{name}", *version)
+        pair.append(kind(data, repo_collateral=False, tables=tables))
+        shutil.rmtree(folder / f"{seed}_{name}")
+    return *pair, cutoff
+
+
+# In four parts, so that a failure is found sooner and says where.
+@pytest.mark.parametrize("part", range(4))
+def test_ac_022_the_future_does_not_change_a_month(tmp_path, part):
+    rejected = absent = 0
+    for seed in DRAWS[part::4]:
+        connector, altered, cutoff = two_connectors(tmp_path, seed)
+        for function in CASES_WITH_FILES.values():
+            if function is bcra_saved:
+                function = functools.partial(bcra_saved, folder=tmp_path / "saved")
+            assert_ignores_the_future(function, connector, altered, cutoff, seed)
+        try:
+            absent += len(connector.load_month(last_month_closed(cutoff), cutoff).report.absent)
+        except MonthRejectedError:
+            rejected += 1
+    # Two equal errors prove little, and a system where nobody is absent says nothing of the exits.
+    assert rejected == 0
+    assert absent >= 30
+
+
+def test_ac_022_the_draws_prove_something():
+    closes_later = nothing_later = other_groups = reports_again = 0
+    for seed in DRAWS:
+        source, cutoff = draw_source(seed)
+        altered = alter_the_future_of(source, cutoff, seed)
+        closes_later += any(date.fromisoformat(day) > cutoff for _, day in source.exits)
+        nothing_later += not any(after_the(cutoff, month) for _, month, _, _ in altered.balances)
+        other_groups += source.editions != altered.editions
+        reports_again += any(bank == "00004" and after_the(cutoff, month) for bank, month, _, _ in altered.balances)
+        # The past is the same, in the same order.
+        assert past_of(source, cutoff) == past_of(altered, cutoff)
+        assert altered != source
+    assert closes_later >= 120
+    assert 30 <= nothing_later <= 90
+    assert other_groups >= 200
+    assert reports_again >= 200
+
+
+def after_the(cutoff, month):
+    return month > f"{last_month_closed(cutoff):%Y%m}"
+
+
+def past_of(source, cutoff):
+    return (
+        [row for row in source.balances if not after_the(cutoff, row[1])],
+        {month: banks for month, banks in source.editions.items() if not after_the(cutoff, month)},
+        [(bank, day) for bank, day in source.exits if date.fromisoformat(day) <= cutoff],
+    )
+
+
+class GroupOfTheNextEdition(BcraConnector):
+    """For the banks that open between two Decembers, which was the easy thing to do."""
+
+    def load_month(self, period_date, cutoff_date):
+        month = super().load_month(period_date, cutoff_date)
+        later = self._editions.filter(pl.col("period_date") > period_date).sort("period_date")
+        first = later.head(0) if later.is_empty() else later.filter(pl.col("period_date") == later["period_date"][0])
+        return noted(month, first.sort("institution_id")["description"].to_list())
+
+
+class LastGroupOfEachBank(BcraConnector):
+    def load_month(self, period_date, cutoff_date):
+        month = super().load_month(period_date, cutoff_date)
+        last = self._editions.sort("period_date", "institution_id").group_by("institution_id", maintain_order=True)
+        return noted(month, last.last()["description"].to_list())
+
+
+class SaysThatItWillClose(BcraConnector):
+    def load_month(self, period_date, cutoff_date):
+        month = super().load_month(period_date, cutoff_date)
+        closes = set(self._exits["institution_id"])
+        return noted(month, [str(bank.institution_id in closes) for bank in month.report.absent])
+
+
+class SaysThatItReportsAgain(BcraConnector):
+    def load_month(self, period_date, cutoff_date):
+        month = super().load_month(period_date, cutoff_date)
+        later = set(self._totals.filter(pl.col("period_date") > cutoff_date)["institution_id"])
+        return noted(month, [str(bank.institution_id in later) for bank in month.report.absent])
+
+
+def noted(month: BcraMonth, notes: list[str]) -> BcraMonth:
+    """The same month, with something else in its report."""
+    return dataclasses.replace(month, report=month.report.model_copy(update={"adjustments": tuple(notes)}))
+
+
+@pytest.mark.parametrize(
+    "leak", [GroupOfTheNextEdition, LastGroupOfEachBank, SaysThatItWillClose, SaysThatItReportsAgain]
+)
+def test_ac_023_a_leak_of_a_connector_is_caught(tmp_path, leak):
+    def differs(seed):
+        connector, altered, cutoff = two_connectors(tmp_path, seed, leak)
+        try:
+            assert_ignores_the_future(bcra_months, connector, altered, cutoff, seed)
+        except AssertionError:
+            return True
+        return False
+
+    # At least one of every ten draws sees it. With 300, it cannot pass.
+    caught = sum(itertools.islice(map(differs, DRAWS), 50))
+    assert caught >= 5

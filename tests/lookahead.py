@@ -124,7 +124,7 @@ def assert_ignores_the_future(
 ) -> None:
     """`function` gives the same with `panel` and with `altered`, which only differ after the cutoff.
 
-    For a connector, `panel` and `altered` are its two sources, and `function` builds it and reads from it.
+    For a connector, `panel` and `altered` are two of them, each one over its files, and `function` reads from it.
     """
     before = _outcome(function, panel, cutoff_date)
     after = _outcome(function, altered, cutoff_date)
@@ -266,9 +266,12 @@ def _methods_of(kind: type, name: str) -> Iterator[tuple[str, Callable[..., obje
                 yield f"{name}.{member}", value, not is_interface
 
 
+MAKERS = ("typing", "dataclasses", "pydantic")
+
+
 def _is_written_operator(member: str, value: object) -> bool:
-    """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass or an interface are not."""
+    """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass, a model or an interface are not."""
     code = getattr(inspect.unwrap(value), "__code__", None)
     is_operator = member.startswith("__") and member.endswith("__")
-    is_made = code is None or code.co_filename == "<string>" or value.__module__ in ("typing", "dataclasses")
+    is_made = code is None or code.co_filename == "<string>" or value.__module__.partition(".")[0] in MAKERS
     return is_operator and not is_made

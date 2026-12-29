@@ -4,10 +4,11 @@ It is the mapping of the logbook, `knowledge/Connectors/bcra-entidades-financier
 written here is the start of the codes that it takes: 13 takes every loan, and 131442 only one account.
 """
 
-from typing import NamedTuple
+from dataclasses import dataclass
 
 
-class Accounts(NamedTuple):
+@dataclass(frozen=True)
+class Accounts:
     """The accounts that start with one of `starts`, except those that start with one of `without`."""
 
     starts: tuple[int, ...]

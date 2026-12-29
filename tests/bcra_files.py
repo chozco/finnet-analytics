@@ -2,7 +2,10 @@
 
 import csv
 import hashlib
+import random
+from calendar import monthrange
 from collections.abc import Iterable, Mapping
+from datetime import date, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -66,3 +69,100 @@ def _write(data: Path, edition: str, kind: str, text: str, column: str) -> list[
 def _table(path: Path, header: list[str], rows: Iterable[Iterable[str]]) -> None:
     with path.open("w", encoding="utf-8", newline="") as text:
         csv.writer(text, lineterminator="\n").writerows([header, *rows])
+
+
+# A made-up source, and the same one with another future. It is what the look-ahead test compares.
+
+MONTHS = [f"{year}{month:02d}" for year, months in [(2010, (9, 13)), (2011, (1, 13))] for month in range(*months)]
+WORDS = [PUBLIC, NATIONAL, FOREIGN, NON_BANK]
+
+
+class Source(NamedTuple):
+    balances: list[tuple[str, str, int, int]]
+    editions: dict[str, list[tuple[str, str]]]
+    exits: list[tuple[str, str]]
+
+
+def draw_source(seed: int) -> tuple[Source, date]:
+    """Sixteen months of six banks, and a cutoff that leaves months after it.
+
+    `00004` stops reporting before the cutoff, and in half of the draws it closes after it. `00005` opens in April 2011,
+    between two Decembers, and it is in the edition of that month.
+    """
+    rng = random.Random(seed)
+    last = rng.randrange(5, len(MONTHS) - 1)
+    cutoff = _month_end(MONTHS[last]) + timedelta(days=rng.choice([0, 0, 10]))
+    stops = rng.randrange(1, last)
+    opens = MONTHS.index("201104")
+    there = {bank: MONTHS for bank in range(4)} | {4: MONTHS[:stops], 5: MONTHS[opens:]}
+    balances = [row for bank, months in there.items() for month in months for row in _bank(rng, bank, month)]
+    rng.shuffle(balances)
+    editions = {
+        month: [(f"0000{bank}", rng.choice(WORDS)) for bank in banks]
+        for month, banks in {"201012": range(5), "201104": [0, 1, 2, 3, 5], "201112": [0, 1, 2, 3, 5]}.items()
+    }
+    # Closed after the cutoff, before it, or not in the table.
+    first_day_after = (cutoff - date(2010, 9, 30)).days + 1
+    days = rng.choice([first_day_after + rng.randrange(200)] * 2 + [rng.randrange(first_day_after), None])
+    exits = [] if days is None else [("00004", str(date(2010, 9, 30) + timedelta(days=days)))]
+    return Source(balances, editions, exits), cutoff
+
+
+def _bank(rng: random.Random, bank: int, month: str) -> list[tuple[str, str, int, int]]:
+    """A balance sheet that closes. The two last banks are small: their absence is not a reason to reject a month."""
+    size = rng.randint(900, 1100) * (1 if bank > 3 else 1000)
+    lends = bank < 2
+    # The branches are now and then in debt, and there is an adjustment to write down.
+    branches = rng.choice([0, 0, -1])
+    return [
+        (f"0000{bank}", month, account, amount)
+        for account, amount in [
+            (111015, 100 * size),
+            (121003, 80 * size),
+            (131711, 700 * size),
+            (131442, 20 * size if lends else 0),
+            (220001, branches * size),
+            (311711, -650 * size),
+            (321144, -120 * size),
+            (321309, 0 if lends or bank > 3 else -20 * size),
+        ]
+        if amount
+    ]
+
+
+def alter_the_future_of(source: Source, cutoff_date: date, seed: int) -> Source:
+    """The same three sources up to the cutoff, in the same order, and any other thing after it."""
+    rng = random.Random(f"future {seed}")
+    # From time to time there is nothing later: somebody could notice that the cutoff is the last month.
+    nothing_later = rng.random() < 0.2
+
+    def is_later(month: str) -> bool:
+        return _month_end(month) > cutoff_date
+
+    balances = []
+    for bank, month, account, amount in source.balances:
+        if not is_later(month):
+            balances.append((bank, month, account, amount))
+        elif not nothing_later and rng.random() < 0.7:
+            balances.append((bank, month, account, rng.choice([amount, 0, -amount, amount * 10**4])))
+    editions = {month: banks for month, banks in source.editions.items() if not is_later(month)}
+    exits = [(bank, day) for bank, day in source.exits if date.fromisoformat(day) <= cutoff_date]
+    if nothing_later:
+        return Source(balances, editions, exits)
+
+    # The one that was absent reports again, another one opens, and there are months that were not there.
+    later = [month for month in [*MONTHS, "201201", "201506"] if is_later(month)]
+    for bank in ["00004", "00005", "99999"]:
+        balances += _bank(rng, 4, rng.choice(later)) if bank == "00004" else [(bank, rng.choice(later), 111015, 7)]
+    for month in rng.sample(later, k=min(2, len(later))):
+        words = [*WORDS, "Words that nobody knows"]
+        editions[month] = [(f"0000{bank}", rng.choice(words)) for bank in rng.sample(range(6), k=4)]
+    for bank in rng.sample(range(6), k=rng.randint(0, 3)):
+        if f"0000{bank}" not in dict(exits):
+            exits.append((f"0000{bank}", str(cutoff_date + timedelta(days=rng.randint(1, 900)))))
+    return Source(balances, editions, exits)
+
+
+def _month_end(month: str) -> date:
+    year, number = int(month[:4]), int(month[4:])
+    return date(year, number, monthrange(year, number)[1])

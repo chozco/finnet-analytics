@@ -1,8 +1,11 @@
 """What goes with a month of the BCRA, and what can be wrong with it."""
 
+from dataclasses import dataclass
 from datetime import date
 
 from pydantic import BaseModel, ConfigDict
+
+from finnet_analytics.contracts import InstitutionMarginSnapshot
 
 _FROZEN = ConfigDict(strict=True, extra="forbid", frozen=True)
 
@@ -30,6 +33,35 @@ class AbsentInstitution(BaseModel):
     assets: float
     loans_given: float
     loans_taken: float
+
+
+class MonthReport(BaseModel):
+    """What was done to a month, and what was missing in it. It is saved next to its balance sheets."""
+
+    model_config = _FROZEN
+
+    period_date: date
+    repo_collateral: bool
+    group_edition: date | None
+    absent: tuple[AbsentInstitution, ...]
+    absent_share_of_assets: float
+    absent_share_of_loans_given: float
+    absent_share_of_loans_taken: float
+    # What was given less what was taken, over what was taken. Nobody took anything: there is no gap to speak of.
+    interbank_gap: float | None
+    interbank_gap_flagged: bool
+    adjustments: tuple[Adjustment, ...]
+
+    def to_json(self) -> bytes:
+        return self.model_dump_json(indent=2).encode()
+
+
+@dataclass(frozen=True)
+class BcraMonth:
+    """The balance sheets of a month, as the engine reads them, and their report."""
+
+    snapshot: InstitutionMarginSnapshot
+    report: MonthReport
 
 
 class SourceFileError(ValueError):
