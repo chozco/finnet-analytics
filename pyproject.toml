@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Regulatory balance-sheet pipelines, anti-leakage cutoff guards, and Monte Carlo ensemble analytics for finnet-stress."
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
 authors = [{ name = "Lucas Fernandez" }]
 dependencies = [
     "polars>=2,<3",

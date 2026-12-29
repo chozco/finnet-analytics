@@ -71,7 +71,7 @@ def places(document, path=()):
 WRONG = [
     None, "", "x", "1.5", "1.0", "USD", "usd", "USDD", "ARS\n", "a" * 64, "A" * 64, "a" * 65, True, False, -1, -1.5,
     0, 0.0, 1, 1e308, [], {}, "2026-10-31", "2026-10-30T00:00:00", "2026-13-31", "2026-02-30", "20261031", "2026-1-1",
-    "2026-10-31\n",
+    "2026-10-31\n", "0", "1793404800", "1793404800.5", "٢٠٢٦-10-31", 1793404800,
 ]  # fmt: skip
 
 
@@ -149,6 +149,23 @@ def test_ac_013_nothing_in_it_can_be_changed():
         with pytest.raises(ValidationError, match="frozen"):
             setattr(part, field, value)
     assert type(snapshot.institutions) is tuple
+
+
+@pytest.mark.parametrize("amount", [float("nan"), float("inf"), -5.0])
+def test_ac_013_a_bank_that_was_copied_with_a_wrong_amount(amount):
+    # `model_copy` checks nothing: it is checked when the bank goes into a document.
+    snapshot = InstitutionMarginSnapshot.from_json(EXAMPLE)
+    wrong = snapshot.institutions[0].model_copy(update={"external_assets": amount})
+    fields = {name: getattr(snapshot, name) for name in InstitutionMarginSnapshot.model_fields}
+    assert InstitutionMarginSnapshot(**fields) == snapshot
+    with pytest.raises(ValidationError, match="external_assets"):
+        InstitutionMarginSnapshot(**fields | {"institutions": (wrong, *snapshot.institutions[1:])})
+
+
+def test_ac_013_text_is_a_date_only_in_a_document():
+    fields = {"name": "a", "reference": "b", "sha256": "0" * 64}
+    with pytest.raises(ValidationError, match="retrieved_on"):
+        SnapshotSource(**fields, retrieved_on="2026-10-31")
 
 
 def test_ac_015_a_connector_asks_for_the_cutoff():

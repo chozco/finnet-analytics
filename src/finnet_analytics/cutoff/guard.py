@@ -36,7 +36,7 @@ def filter_up_to_cutoff(panel: pl.DataFrame, cutoff_date: date) -> pl.DataFrame:
     if empty := panel[PERIOD].null_count():
         raise InvalidPeriodError(f"rows without {PERIOD}: {empty}")
 
-    kept = panel.filter(pl.col(PERIOD) <= cutoff_date)
+    kept = panel.filter(_days(panel) <= _day(cutoff_date))
     if kept.is_empty():
         raise NoDataError(f"the panel has nothing on or before {cutoff_date}")
     # After the filter, so that a later row cannot even raise an error.
@@ -59,8 +59,7 @@ def window_up_to_cutoff(panel: pl.DataFrame, cutoff_date: date, *, months: int) 
     """
     if type(months) is not int:
         raise TypeError(f"months must be an int, not {type(months).__name__}")
-    kept = filter_up_to_cutoff(panel, cutoff_date)
-
+    _check_date("cutoff_date", cutoff_date)
     # Months counted from the year 0, so that going back is a subtraction.
     last = cutoff_date.year * 12 + cutoff_date.month - 1
     if not _is_month_end(cutoff_date):
@@ -68,14 +67,15 @@ def window_up_to_cutoff(panel: pl.DataFrame, cutoff_date: date, *, months: int) 
     first = last - months + 1
     if months < 1 or first < 12:
         raise ValueError(f"months must be 1 or more, and not go back before the year 1: it is {months}")
-    window = [_month_end(index) for index in range(first, last + 1)]
 
+    kept = filter_up_to_cutoff(panel, cutoff_date)
+    window = [_month_end(index) for index in range(first, last + 1)]
     present = set(kept[PERIOD].unique())
     if missing := [str(period) for period in window if period not in present]:
         raise NoDataError(
             f"{len(missing)} of the {months} months up to {window[-1]} have no rows: {', '.join(missing)}"
         )
-    return kept.filter(pl.col(PERIOD) >= window[0])
+    return kept.filter(_days(kept) >= _day(window[0]))
 
 
 def require_period(period_date: date, cutoff_date: date) -> None:
@@ -94,6 +94,19 @@ def require_period(period_date: date, cutoff_date: date) -> None:
         raise InvalidPeriodError(f"{PERIOD} {period_date} is not the last day of its month")
     if period_date > cutoff_date:
         raise CutoffViolationError(f"{PERIOD} {period_date} is after the cutoff {cutoff_date}")
+
+
+def _days(panel: pl.DataFrame) -> pl.Series:
+    """The dates as days since 1970, without the mark that says that they are sorted.
+
+    With the mark, polars looks for the cutoff by halves and does not read every row. If whoever set it was wrong, later
+    rows come out. Multiplying takes it away.
+    """
+    return panel[PERIOD].to_physical() * 1
+
+
+def _day(day: date) -> int:
+    return (day - date(1970, 1, 1)).days
 
 
 def _check_date(name: str, value: object) -> None:

@@ -42,6 +42,14 @@ def test_ac_001_every_row_up_to_the_cutoff_and_no_other():
     assert whole.height == 6
 
 
+def test_ac_001_a_table_that_says_it_is_sorted_and_is_not():
+    # polars believes the mark and looks for the cutoff by halves: the first row, of August, came out.
+    marked = panel(AUG, JUN, JUL, AUG).with_columns(pl.col("period_date").set_sorted())
+    assert filter_up_to_cutoff(marked, JUL).rows() == [(JUN, 1), (JUL, 2)]
+    assert window_up_to_cutoff(marked, JUL, months=1).rows() == [(JUL, 2)]
+    assert window_up_to_cutoff(marked, JUL, months=2).rows() == [(JUN, 1), (JUL, 2)]
+
+
 CUTTERS = {
     "filter": lambda **cutoff: filter_up_to_cutoff(panel(JUN), **cutoff),
     "window": lambda **cutoff: window_up_to_cutoff(panel(JUN), months=1, **cutoff),
@@ -186,6 +194,11 @@ def test_ec_005_a_window_that_starts_before_any_calendar():
     assert window_up_to_cutoff(whole, date(1, 2, 28), months=2).height == 2
     with pytest.raises(ValueError, match="months"):
         window_up_to_cutoff(whole, date(1, 2, 28), months=3)
+
+
+def test_ec_005_the_number_of_months_is_checked_before_the_panel():
+    with pytest.raises(ValueError, match="months must be 1 or more"):
+        window_up_to_cutoff(panel(SEP), JUN, months=0)
 
 
 def test_ec_005_the_months_are_asked_for():
