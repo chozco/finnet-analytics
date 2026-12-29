@@ -1,23 +1,18 @@
-from __future__ import annotations
+"""The interface of every source of balance sheets."""
 
 from datetime import date
 from typing import Protocol
-from pydantic import BaseModel, Field
 
-
-class InstitutionMarginSnapshot(BaseModel):
-    period_date: date
-    institution_id: str
-    institution_group: str
-    external_assets: float = Field(ge=0.0)
-    external_deposits: float = Field(ge=0.0)
-    interbank_assets_total: float = Field(ge=0.0)
-    interbank_liabilities_total: float = Field(ge=0.0)
-    sovereign_securities: float = Field(default=0.0, ge=0.0)
-    equity: float
+from finnet_analytics.contracts import InstitutionMarginSnapshot
 
 
 class RegulatoryConnector(Protocol):
-    """Adapter contract for public banking datasets (BCRA .7z, FDIC Call Reports, synthetic benchmarks)."""
+    """A source of balance sheets. Its raw files never leave it."""
 
-    def load_snapshot(self, period_date: date) -> list[InstitutionMarginSnapshot]: ...
+    def load_snapshot(self, period_date: date, cutoff_date: date) -> InstitutionMarginSnapshot:
+        """The balance sheets of the month that ends on `period_date`, in a run at `cutoff_date`.
+
+        It calls `finnet_analytics.require_period` before reading, so a month after the cutoff is a
+        `CutoffViolationError`. Nothing that the source has after the cutoff changes what it returns.
+        """
+        ...

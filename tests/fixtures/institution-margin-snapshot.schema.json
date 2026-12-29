@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InstitutionMarginSnapshot",
+  "description": "Balances de todas las entidades de un sistema en una fecha. Contrato 1.1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "period_date",
+    "currency",
+    "amount_unit",
+    "identity_tolerance",
+    "source",
+    "institutions"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.1"
+    },
+    "period_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "amount_unit": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "identity_tolerance": {
+      "type": "number",
+      "minimum": 0
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "reference",
+        "retrieved_on",
+        "sha256"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retrieved_on": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "institutions": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "$ref": "#/$defs/institution"
+      }
+    }
+  },
+  "$defs": {
+    "institution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "institution_id",
+        "institution_group",
+        "external_assets",
+        "interbank_assets_total",
+        "external_deposits",
+        "other_liabilities",
+        "interbank_liabilities_total",
+        "equity",
+        "liquid_assets",
+        "sovereign_securities",
+        "central_bank_securities",
+        "private_credit",
+        "public_sector_loans",
+        "central_bank_reserves",
+        "foreign_currency_liquid_assets",
+        "foreign_currency_central_bank_reserves",
+        "foreign_currency_deposits",
+        "sovereign_securities_at_cost",
+        "central_bank_puts"
+      ],
+      "properties": {
+        "institution_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "institution_group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "external_assets": {
+          "type": "number",
+          "minimum": 0
+        },
+        "interbank_assets_total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "external_deposits": {
+          "type": "number",
+          "minimum": 0
+        },
+        "other_liabilities": {
+          "type": "number",
+          "minimum": 0
+        },
+        "interbank_liabilities_total": {
+          "type": "number",
+          "minimum": 0
+        },
+        "equity": {
+          "type": "number"
+        },
+        "liquid_assets": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sovereign_securities": {
+          "type": "number",
+          "minimum": 0
+        },
+        "central_bank_securities": {
+          "type": "number",
+          "minimum": 0
+        },
+        "private_credit": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Prestamos al sector privado no financiero, netos de previsiones. Parte de external_assets."
+        },
+        "public_sector_loans": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Prestamos al sector publico. Parte de external_assets."
+        },
+        "central_bank_reserves": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Cuenta corriente en el banco central, en todas las monedas. Parte de liquid_assets."
+        },
+        "foreign_currency_liquid_assets": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Caja en moneda extranjera, incluida la cuenta en el banco central. Parte de liquid_assets."
+        },
+        "foreign_currency_central_bank_reserves": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Cuenta en el banco central en moneda extranjera. Parte de los dos anteriores."
+        },
+        "foreign_currency_deposits": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Depositos en moneda extranjera. Parte de external_deposits."
+        },
+        "sovereign_securities_at_cost": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Titulos publicos registrados a costo. Parte de sovereign_securities."
+        },
+        "central_bank_puts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Opciones de venta de titulos publicos contra el banco central, a su valor de ejercicio. Fuera de balance: puede superar a sovereign_securities."
+        }
+      }
+    }
+  }
+}
