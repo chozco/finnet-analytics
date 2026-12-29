@@ -6,7 +6,9 @@ It writes its own files and its own future, apart from the ones of `bcra_files.p
 import hashlib
 import json
 import random
+import re
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -201,3 +203,10 @@ def test_ac_001_to_ac_003_a_document_that_does_not_close(tmp_path):
 def test_ac_024_without_any_file():
     month = SyntheticConnector(seed=3, institutions=12).load_snapshot(MARCH, MARCH)
     assert InstitutionMarginSnapshot.from_json(month.to_json()) == month
+
+
+def test_the_first_example_of_the_readme():
+    text = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    names = {}
+    exec(re.search(r"```python\n(.*?)```", text, re.DOTALL).group(1), names)
+    assert len(names["snapshot"].institutions) == 20
