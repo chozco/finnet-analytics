@@ -1,0 +1,2 @@
+# Exact copies of the contracts: git must not change their line endings.
+tests/fixtures/** -text

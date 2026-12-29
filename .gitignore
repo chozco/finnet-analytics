@@ -9,3 +9,5 @@ data/raw/
 data/interim/
 Thumbs.db
 Desktop.ini
+.coverage
+htmlcov/
