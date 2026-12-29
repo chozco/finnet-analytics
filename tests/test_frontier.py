@@ -12,7 +12,7 @@ from finnet_analytics import CutoffViolationError
 from finnet_analytics.connectors import SyntheticConnector
 from finnet_analytics.contracts import ExternalAssetAmountLoss, OneInstitution, PrivateCreditLoss
 from finnet_analytics.runners import Scenario, run_curve
-from finnet_analytics.summaries import Crossing, Measure, NotAvailableError, frontier
+from finnet_analytics.summaries import Crossing, Measure, NotAvailableError, curve_table, frontier
 from finnet_analytics.summaries.measures import _ends
 
 SIZES = [0.05, 0.10, 0.12, 0.13, 0.15, 0.16]
@@ -283,3 +283,101 @@ def test_ec_006_a_curve_after_the_cutoff():
 
 def test_ec_003_one_size_never_goes_back():
     assert only(curve_of(CREDIT, [0.13]), Measure.DEFAULTS_ADDED_BY_NETWORK, 2).median == Crossing(0.13, False)
+
+
+def wide(point, **bands):
+    """The same point with a band that has width in the places that are said, for the system and for its first group."""
+    summary = point.sparse
+    fire, debt, defaults = (bands[name] for name in ("fire", "debt", "defaults"))
+    ratio, count = type(summary.contagion.debtrank_ratio), type(summary.contagion.defaults)
+    three = {
+        "fire_sale_loss_ratio": ratio(p02_5=fire[0], median=fire[1], p97_5=fire[2]),
+        "debtrank_ratio": ratio(p02_5=debt[0], median=debt[1], p97_5=debt[2]),
+        "defaults": count(p02_5=defaults[0], median=defaults[1], p97_5=defaults[2]),
+    }
+    first, *rest = summary.groups
+    sparse = summary.model_copy(
+        update={
+            "liquidity": summary.liquidity.model_copy(update={"fire_sale_loss_ratio": three["fire_sale_loss_ratio"]}),
+            "contagion": summary.contagion.model_copy(
+                update={name: three[name] for name in ("debtrank_ratio", "defaults")}
+            ),
+            "direct": summary.direct.model_copy(update={"initial_loss_ratio": 0.125}),
+            "groups": (first.model_copy(update=three | {"initial_loss_ratio": 0.125}), *rest),
+        }
+    )
+    return replace(point, sparse=sparse)
+
+
+@pytest.mark.parametrize("by_group", [False, True])
+def test_ac_015_ac_020_the_three_ends_of_each_measure(by_group):
+    # Every number is another one, so that an end that reads its neighbour is seen.
+    curve = curve_of(WITHDRAWAL, [0.5], TWO_IMPACTS)
+    bands = {"fire": (0.0625, 0.09375, 0.109375), "debt": (0.25, 0.375, 0.4375), "defaults": (5, 6, 8)}
+    curve = replace(curve, points=tuple(wide(point, **bands) for point in curve.points))
+    group = curve.points[0].sparse.groups[0].institution_group if by_group else None
+    without = curve.points[0].no_network.contagion.defaults.median
+    expected = {
+        Measure.INITIAL_LOSS: (0.125, 0.125, 0.125),
+        Measure.FIRE_SALE_LOSS: bands["fire"],
+        Measure.NETWORK_LOSS: bands["debt"],
+        Measure.TOTAL_LOSS: (0.4375, 0.59375, 0.671875),
+        Measure.DEFAULTS: bands["defaults"],
+        Measure.DEFAULTS_ADDED_BY_NETWORK: tuple(end - without for end in bands["defaults"]),
+    }
+    table = curve_table(curve, OCTOBER)
+    rows = {
+        row["measure"]: (row["p02_5"], row["median"], row["p97_5"])
+        for row in table.iter_rows(named=True)
+        if (row["line"], row["group"], row["price_impact"]) == ("sparse", group, '{"per_fraction_sold":0.1}')
+    }
+    for measure, ends in expected.items():
+        assert _ends(curve.points[0], measure, "sparse", group) == ends, measure
+        assert rows[measure.value] == ends, measure
+
+
+def test_ac_016_it_goes_back_and_comes_again():
+    # The network adds 0, 1, 0 and 2: at the last size it is over the threshold, and in the middle it was not.
+    curve = curve_of(CREDIT, [0.05, 0.12, 0.13, 0.15])
+    points = [
+        wide(point, fire=(0, 0, 0), debt=(0, 0, 0), defaults=(number,) * 3)
+        for point, number in zip(curve.points, (0, 2, 1, 4), strict=True)
+    ]
+    curve = replace(curve, points=tuple(points))
+    assert only(curve, Measure.DEFAULTS_ADDED_BY_NETWORK, 1).median == Crossing(size=0.12, falls_back=True)
+    assert only(curve, Measure.DEFAULTS, 2).median == Crossing(size=0.12, falls_back=True)
+    assert only(curve, Measure.DEFAULTS, 4).median == Crossing(size=0.15, falls_back=False)
+
+
+@pytest.mark.parametrize(("seed", "institutions", "step"), [(2, 15, 0.04), (24, 15, 0.04), (3, 20, 0.02)])
+def test_ac_017_all_the_equity_is_exactly_one(seed, institutions, step):
+    # The sum of three figures may be 0.9999999999999999 when everything was lost.
+    sizes = [round(step * number, 2) for number in range(1, int(1 / step) + 1)]
+    connector = SyntheticConnector(seed=seed, institutions=institutions)
+    curve = run_curve(connector, CREDIT, OCTOBER, OCTOBER, sizes=sizes, price_impacts=(), settings=SETTINGS)
+    for group in (None, *(group.institution_group for group in curve.points[0].sparse.groups)):
+        exactly, almost = (only(curve, Measure.TOTAL_LOSS, at_least, group=group).median for at_least in (1.0, 1 - 1e-12))
+        assert exactly == almost
+        assert exactly.falls_back is False
+    totals = [end for point in curve.points for end in _ends(point, Measure.TOTAL_LOSS, "sparse", None)]
+    assert max(totals) == 1.0
+    # What is really less than 1 stays as it is.
+    assert _ends(curve.points[0], Measure.TOTAL_LOSS, "sparse", None)[1] < 1
+
+
+def test_ac_015_the_measure_and_the_line_may_be_written():
+    curve = curve_of(CREDIT)
+    assert only(curve, "total_loss", 0.9) == only(curve, Measure.TOTAL_LOSS, 0.9)
+    with pytest.raises(ValueError, match="'losses' is not a valid Measure"):
+        only(curve, "losses", 0.9)
+    with pytest.raises(ValueError, match="there is no line 'Sparse': they are sparse, dense, no_network"):
+        only(curve, Measure.DEFAULTS, 1, "Sparse")
+    with pytest.raises(NotAvailableError, match="the median of a sum"):
+        frontier(curve_of(CUT, [0.5], TWO_IMPACTS), OCTOBER, measure="total_loss", at_least=1, line="sparse", group=None)
+
+
+def test_ac_015_a_frontier_says_what_made_it():
+    curve = curve_of(CREDIT)
+    found = only(curve, Measure.DEFAULTS, 1)
+    assert found.settings == SETTINGS
+    assert (found.spec_version, found.engine_version) == ("1.1", curve.points[0].sparse.engine_version)

@@ -77,8 +77,10 @@ def test_ac_023_what_produced_it():
     assert set(table["seed"]) == {2**64 - 1}
     assert set(table["spec_version"]) == {"1.1"}
     assert set(table["engine_version"]) == {curve.points[0].sparse.engine_version}
-    networks = dict(table.select("line", "ensemble_size").unique().rows())
-    assert networks == {"sparse": 20, "dense": 1, "no_network": 1}
+    networks = set(table.select("line", "ensemble_size", "target_density", "other_liabilities_rank").unique().rows())
+    assert networks == {
+        ("sparse", 20, 0.04, "pari_passu"), ("dense", 1, None, "pari_passu"), ("no_network", 1, None, "pari_passu"),
+    }  # fmt: skip
 
 
 def test_ac_023_no_institution_is_named():

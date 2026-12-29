@@ -23,6 +23,8 @@ _COLUMNS = {
     "p97_5": pl.Float64,
     "seed": pl.UInt64,
     "ensemble_size": pl.Int64,
+    "target_density": pl.Float64,
+    "other_liabilities_rank": pl.String,
     "spec_version": pl.String,
     "engine_version": pl.String,
 }
@@ -31,8 +33,9 @@ _COLUMNS = {
 def curve_table(curve: Curve, cutoff_date: date) -> pl.DataFrame:
     """Every figure of a curve, for the system and by group, with its median and the two ends of its band.
 
-    `group` is empty for the whole system, and `price_impact` is the text of its document. What cannot be computed has no
-    row. It has a `period_date`, so the tables of several months can be stacked and cut with `filter_up_to_cutoff`.
+    `group` is empty for the whole system, and `price_impact` is the text of its document. What cannot be computed has
+    no row. The shocks are not in it: `scenario` is the name that somebody gave them, so two scenarios need two names. It
+    has a `period_date`, so the tables of several months can be stacked and cut with `filter_up_to_cutoff`.
 
     Raises:
         CutoffViolationError: the curve is of a month after the cutoff.
@@ -46,7 +49,10 @@ def curve_table(curve: Curve, cutoff_date: date) -> pl.DataFrame:
             if summary is None:
                 continue
             groups = [None, *(group.institution_group for group in summary.groups)]
-            made_by = (summary.spec.seed, summary.spec.ensemble_size, summary.schema_version, summary.engine_version)
+            spec = summary.spec
+            density = curve.settings.target_density if line == "sparse" else None
+            made_by = (spec.seed, spec.ensemble_size, density, spec.other_liabilities_rank)
+            made_by += (spec.schema_version, summary.engine_version)
             rows += [
                 (
                     *(curve.period_date, curve.scenario.name, impact, point.size, line, group, measure.value),

@@ -1,9 +1,11 @@
 """The package seen from outside: its folders, which one uses which, and its version."""
 
 import ast
+import sys
 import tomllib
 from pathlib import Path
 
+import finnet_core
 import pytest
 
 import finnet_analytics
@@ -104,6 +106,10 @@ def test_ac_027_the_range_of_the_engine():
     )
     assert locked["version"] == "0.1.0"
     assert locked["source"]["git"].endswith(f"#{source['rev']}")
+
+
+def test_ac_027_the_engine_is_the_one_of_this_environment():
+    assert Path(finnet_core.__file__).is_relative_to(sys.prefix)
 
 
 def test_ac_028_only_one_module_imports_the_engine():

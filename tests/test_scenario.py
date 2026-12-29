@@ -129,6 +129,19 @@ def test_ac_011_all_different():
         _checked_impacts(HAIRCUT, [PerFractionSold(per_fraction_sold=1), PerFractionSold(per_fraction_sold=1.0)])
 
 
+@pytest.mark.parametrize("wrong", [None, 0.6, {"per_fraction_sold": 0.6}, "0.6"])
+def test_ac_011_an_impact_that_is_not(wrong):
+    # A dictionary would run, count as another impact and break the table.
+    for impacts in ([ONE[0], wrong], [wrong, *TWO]):
+        with pytest.raises(ValueError, match="is a PerFractionSold or a PerUsdSold, and not"):
+            _checked_impacts(WITHDRAWAL, impacts)
+
+
+def test_ac_010_ac_011_from_any_collection():
+    assert _checked_sizes(size / 4 for size in range(1, 5)) == (0.25, 0.5, 0.75, 1.0)
+    assert _checked_impacts(WITHDRAWAL, iter(TWO)) == TWO
+
+
 def test_ac_011_why_two():
     with pytest.raises(ValueError, match="cut needs 2 .*may force a sale, and nobody measured"):
         _checked_impacts(CUT, ONE)

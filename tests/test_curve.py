@@ -1,7 +1,6 @@
 """A scenario over its sizes, in its three lines. The figures of the three banks were done by hand."""
 
 import random
-from collections import Counter
 from dataclasses import replace
 from datetime import date
 
@@ -17,10 +16,11 @@ from finnet_analytics.contracts import (
     Everyone,
     ExternalAssetLoss,
     OneGroup,
+    PerUsdSold,
     PrivateCreditLoss,
     Sparse,
 )
-from finnet_analytics.runners import Scenario, run_curve
+from finnet_analytics.runners import Scenario, run, run_curve
 
 
 def curve_of(scenario, sizes, impacts=(), snapshot=THREE_BANKS, settings=SETTINGS):
@@ -175,12 +175,87 @@ def test_ec_005_nobody_lends():
         assert point.sparse.groups == point.no_network.groups
 
 
+def with_settings(**changes):
+    return type(SETTINGS)(**dict(SETTINGS) | changes)
+
+
 def test_ec_007_the_flags():
     curve = curve_of(CREDIT, [0.1, 0.2])
     assert curve.flags == ("ensemble_below_1000",)
     # The engine always marks the dense line, which has one network: that one is not a warning.
-    many = curve_of(CREDIT, [0.1], settings=type(SETTINGS)(**dict(SETTINGS) | {"ensemble_size": 1000}))
-    assert many.flags == ()
-    failed = many.points[0].sparse.model_copy(update={"flags": ("failed_replicas", "insolvent_before_shock")})
-    points = (many.points[0], replace(many.points[0], sparse=failed), replace(many.points[0], sparse=failed))
-    assert Counter(replace(many, points=points).flags) == {"failed_replicas": 1, "insolvent_before_shock": 1}
+    assert curve_of(CREDIT, [0.1], settings=with_settings(ensemble_size=1000)).flags == ()
+
+
+def test_ec_007_some_networks_fail():
+    # So few rounds are not enough for all of them. They are left out, and it is said once.
+    connector = SyntheticConnector(seed=1, institutions=20)
+    curve = run_curve(
+        connector, CREDIT, OCTOBER, OCTOBER, sizes=[0.1, 0.2], price_impacts=(), settings=with_settings(max_iterations=5)
+    )
+    assert all(0 < point.sparse.replicas.failed < 20 for point in curve.points)
+    assert curve.flags.count("failed_replicas") == 1
+
+
+def test_ac_008_the_settings_and_the_puts_reach_the_run():
+    scenario = Scenario(name="x", growing=WITHDRAWAL.growing, exercise_central_bank_puts=True)
+    settings = with_settings(other_liabilities_rank="senior", seed=7, target_density=0.5, tolerance=1e-8)
+    (point, _) = curve_of(scenario, [0.3], TWO_IMPACTS, settings=settings).points
+    for summary in (point.sparse, point.dense, point.no_network):
+        spec = summary.spec
+        assert (spec.other_liabilities_rank, spec.seed, spec.tolerance) == ("senior", 7, 1e-8)
+        assert spec.exercise_central_bank_puts is True
+    assert point.sparse.spec.network == Sparse(target_density=0.5)
+
+
+def test_ac_008_a_point_out_of_place_is_not_a_curve():
+    curve = curve_of(CREDIT, [0.1, 0.2, 0.3])
+    for points in (curve.points[1:], curve.points[::-1], ()):
+        with pytest.raises(ValueError, match="one point for each price impact and size"):
+            replace(curve, points=points)
+
+
+def test_ac_011_an_impact_that_the_balance_sheets_do_not_admit_is_seen_at_once(monkeypatch):
+    calls = []
+
+    def counted(*args):
+        calls.append(1)
+        return run(*args)
+
+    monkeypatch.setattr("finnet_analytics.runners.curve.run", counted)
+    too_much = PerUsdSold(per_usd_sold=1.0, exchange_rate=1.0)
+    with pytest.raises(FinnetError) as error:
+        curve_of(WITHDRAWAL, [x / 100 for x in range(1, 101)], [TWO_IMPACTS[0], too_much])
+    assert error.value.code == "IMPACT_OUT_OF_RANGE"
+    assert "at size 0.01" in error.value.__notes__[0]
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("line", ["dense", "no_network"])
+def test_ac_014_the_errors_of_the_other_lines_say_where(monkeypatch, line):
+    def fails_in_that_line(balances, spec, cutoff_date):
+        lends = any(bank.interbank_assets_total for bank in balances.institutions)
+        if isinstance(spec.network, Dense) and lends is (line == "dense"):
+            raise FinnetError("made up")
+        return run(balances, spec, cutoff_date)
+
+    monkeypatch.setattr("finnet_analytics.runners.curve.run", fails_in_that_line)
+    with pytest.raises(FinnetError) as error:
+        curve_of(CREDIT, [0.25])
+    assert error.value.__notes__ == [f"in credit, at size 0.25, line {line}, price impact None"]
+
+
+def test_ac_014_the_order_of_the_checks():
+    asked = {"sizes": [], "price_impacts": (), "settings": SETTINGS}
+    connector = OneMonth()
+    with pytest.raises(CutoffViolationError):
+        run_curve(connector, WITHDRAWAL, OCTOBER, date(2026, 9, 30), **asked)
+    with pytest.raises(ValueError, match="price impacts"):
+        run_curve(connector, WITHDRAWAL, OCTOBER, OCTOBER, **asked)
+    with pytest.raises(ValueError, match="sizes is empty"):
+        run_curve(connector, WITHDRAWAL, OCTOBER, OCTOBER, **asked | {"price_impacts": TWO_IMPACTS})
+    # A size so small that a fraction becomes 0 is known before asking too.
+    with pytest.raises(ValueError, match="fraction"):
+        half = PrivateCreditLoss(target=Everyone(), fraction=0.4)
+        tiny = Scenario(name="tiny", growing=(half,), exercise_central_bank_puts=None)
+        run_curve(connector, tiny, OCTOBER, OCTOBER, **asked | {"sizes": [5e-324]})
+    assert connector.asked == []

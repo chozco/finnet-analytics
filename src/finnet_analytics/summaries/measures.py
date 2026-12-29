@@ -1,5 +1,6 @@
 """Which figure of a summary is each measure, and when there is none. The frontier and the table read them here."""
 
+import sys
 from enum import StrEnum
 
 from finnet_analytics.contracts import Band, EnsembleContagionSummary, GroupSummary
@@ -63,7 +64,7 @@ def _ends(point: CurvePoint, measure: Measure, line: Line, group: str | None) ->
     summary = getattr(point, line)
     if measure is Measure.TOTAL_LOSS:
         parts = [_ends(point, part, line, group) for part in _PARTS_OF_THE_TOTAL]
-        return tuple(sum(ends) for ends in zip(*parts, strict=True))
+        return tuple(_whole(sum(ends)) for ends in zip(*parts, strict=True))
     if measure is Measure.INITIAL_LOSS:
         initial = (summary.direct if group is None else _group(summary, group)).initial_loss_ratio
         return initial, initial, initial
@@ -83,6 +84,14 @@ _PLACES = {
     Measure.SHORT_OF_CASH: ("liquidity", "institutions_short_of_cash"),
     Measure.UNPAID_INTERBANK: ("contagion", "unpaid_interbank_ratio"),
 }
+
+
+def _whole(total: float) -> float:
+    """The same total, or exactly 1 if only the rounding of three figures keeps it from being all the equity.
+
+    Without it, a system that lost everything would be at 0.9999999999999999 at some sizes and at 1 at others.
+    """
+    return 1.0 if abs(total - 1) <= 8 * sys.float_info.epsilon else total
 
 
 def _three(band: Band) -> tuple[float, float, float]:

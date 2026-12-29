@@ -25,11 +25,14 @@ from pydantic import BaseModel
 from finnet_analytics.connectors.bcra import AbsentInstitution, MonthReport
 from finnet_analytics.contracts import (
     EnsembleContagionSummary,
+    GroupSummary,
     InstitutionBalance,
     InstitutionMarginSnapshot,
     SnapshotSource,
     StressSpec,
 )
+from finnet_analytics.runners import Curve, CurvePoint
+from finnet_analytics.summaries import Frontier
 
 # The made-up panel
 
@@ -144,6 +147,8 @@ def assert_ignores_the_future(
 PANELS = (pl.DataFrame, pl.LazyFrame, pl.Series, InstitutionMarginSnapshot, InstitutionBalance)
 # What a connector says of a month comes from a panel too.
 PANELS += (AbsentInstitution, MonthReport)
+# And so does what the engine and a curve answer.
+PANELS += (EnsembleContagionSummary, GroupSummary, Curve, CurvePoint, Frontier)
 # They only read and write a document: nothing is computed in them.
 CONTRACT = (InstitutionMarginSnapshot, InstitutionBalance, SnapshotSource, StressSpec, EnsembleContagionSummary)
 

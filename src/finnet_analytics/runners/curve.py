@@ -45,6 +45,12 @@ class Curve:
     price_impacts: tuple[PriceImpact | None, ...]
     points: tuple[CurvePoint, ...]
 
+    def __post_init__(self) -> None:
+        # What is read from a curve goes by its place. With a point out of place, it would be of another size.
+        expected = [(impact, size) for impact in self.price_impacts for size in self.sizes]
+        if [(point.price_impact, point.size) for point in self.points] != expected:
+            raise ValueError("a curve has one point for each price impact and size, in that order")
+
     @property
     def flags(self) -> tuple[str, ...]:
         """What the engine warned about the sparse networks at some size, each one once."""
@@ -63,8 +69,9 @@ def run_curve(
 ) -> Curve:
     """Runs a scenario at every size, in three lines: the sparse networks, the dense one, and without network.
 
-    The line without network is empty if the scenario cuts interbank funding or hits the external assets. Everything is
-    checked before the first run, and the connector is asked once.
+    The line without network is empty if the scenario cuts interbank funding or hits the external assets. The arguments
+    are checked before the connector is asked, and it is asked once. What only the engine can check, such as a price
+    impact that these balance sheets do not admit, is known at the first size.
 
     Raises:
         ValueError: the sizes are not in order between 0 and 1, or the price impacts are not the ones that the scenario
@@ -76,6 +83,7 @@ def run_curve(
     require_period(period_date, cutoff_date)
     impacts = _checked_impacts(scenario, price_impacts)
     grid = _checked_sizes(sizes)
+    shocks = {size: scenario.at(size) for size in grid}
     snapshot = connector.load_snapshot(period_date, cutoff_date)
     alone = None if scenario.why_not_without_network else _without_network(snapshot)
 
@@ -89,7 +97,7 @@ def run_curve(
             ensemble_size=settings.ensemble_size if line == "sparse" else 1,
             network=Sparse(target_density=settings.target_density) if line == "sparse" else Dense(),
             other_liabilities_rank=settings.other_liabilities_rank,
-            shocks=scenario.at(size),
+            shocks=shocks[size],
             price_impact=impact,
             exercise_central_bank_puts=scenario.exercise_central_bank_puts,
             tolerance=settings.tolerance,
@@ -101,18 +109,20 @@ def run_curve(
             error.add_note(f"in {scenario.name}, at size {size}, line {line}, price impact {impact}")
             raise
 
-    points = tuple(
-        CurvePoint(
+    # Every impact at the first size, and then the rest: one that these balance sheets do not admit is seen at once.
+    points = {
+        (impact, size): CurvePoint(
             size=size,
             price_impact=impact,
             sparse=summary_of("sparse", snapshot, size, impact),
             dense=summary_of("dense", snapshot, size, impact),
             no_network=None if alone is None else summary_of("no_network", alone, size, impact),
         )
-        for impact in impacts
         for size in grid
-    )
-    return Curve(period_date, scenario, settings, grid, impacts, points)
+        for impact in impacts
+    }
+    in_order = tuple(points[impact, size] for impact in impacts for size in grid)
+    return Curve(period_date, scenario, settings, grid, impacts, in_order)
 
 
 def _without_network(snapshot: InstitutionMarginSnapshot) -> InstitutionMarginSnapshot:

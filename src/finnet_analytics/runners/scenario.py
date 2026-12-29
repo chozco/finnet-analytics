@@ -73,7 +73,7 @@ class Scenario(BaseModel):
 
 
 class Settings(BaseModel):
-    """What every run of a curve shares. Nothing has a default: a value that the program chose would look like a decision."""
+    """What every run of a curve shares. Nothing has a default: what the program chose would look like a decision."""
 
     model_config = SHAPE
 
@@ -92,9 +92,11 @@ def _multiplied(shock: Shock, size: float) -> Shock:
 
 
 def _checked_sizes(sizes: Sequence[float]) -> tuple[float, ...]:
+    sizes = tuple(sizes)
     if not sizes:
         raise ValueError("sizes is empty: a curve needs one or more")
-    if wrong := [size for size in sizes if type(size) not in (int, float) or not 0 < size <= 1]:
+    numbers = [isinstance(size, int | float) and not isinstance(size, bool) for size in sizes]
+    if wrong := [size for size, is_number in zip(sizes, numbers, strict=True) if not (is_number and 0 < size <= 1)]:
         raise ValueError(f"a size is a number above 0 and up to 1, and not {wrong[0]!r}")
     if any(size >= following for size, following in zip(sizes, sizes[1:], strict=False)):
         raise ValueError("the sizes go from the smallest to the largest, without repeating")
@@ -103,6 +105,10 @@ def _checked_sizes(sizes: Sequence[float]) -> tuple[float, ...]:
 
 def _checked_impacts(scenario: Scenario, impacts: Sequence[PriceImpact]) -> tuple[PriceImpact | None, ...]:
     """The impacts of a curve, or an empty one if the scenario does not use the price."""
+    impacts = tuple(impacts)
+    # A dictionary with the same fields would run, and it could change afterwards.
+    if wrong := [impact for impact in impacts if not isinstance(impact, PriceImpact)]:
+        raise ValueError(f"a price impact is a PerFractionSold or a PerUsdSold, and not {wrong[0]!r}")
     if not scenario.uses_a_price:
         if impacts:
             raise ValueError(f"{scenario.name} does not use the price of public debt: it takes no price impact")
@@ -113,4 +119,4 @@ def _checked_impacts(scenario: Scenario, impacts: Sequence[PriceImpact]) -> tupl
         raise ValueError(f"{scenario.name} needs {fewest} price impacts or more, and has {len(impacts)}: {why}")
     if any(impact in impacts[:place] for place, impact in enumerate(impacts)):
         raise ValueError("a price impact is repeated")
-    return tuple(impacts)
+    return impacts

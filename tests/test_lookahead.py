@@ -35,7 +35,9 @@ from finnet_analytics.connectors import BcraConnector, MonthRejectedError, Synth
 from finnet_analytics.connectors.bcra import AbsentInstitution, BcraMonth
 from finnet_analytics.connectors.bcra.groups import _WORDS as WORDS
 from finnet_analytics.contracts import (
+    EnsembleContagionSummary,
     Everyone,
+    GroupSummary,
     InstitutionBalance,
     InstitutionMarginSnapshot,
     OneGroup,
@@ -43,8 +45,8 @@ from finnet_analytics.contracts import (
     Sparse,
     StressSpec,
 )
-from finnet_analytics.runners import Scenario, run, run_curve
-from finnet_analytics.summaries import Measure, curve_table, frontier
+from finnet_analytics.runners import Curve, Scenario, run, run_curve
+from finnet_analytics.summaries import Frontier, Measure, curve_table, frontier
 
 DRAWS = range(300)
 
@@ -161,7 +163,8 @@ def bcra_curve(connector, cutoff_date, *, sizes=(0.2, 0.9)):
         for point in curve.points
         for summary in (point.sparse, point.dense, point.no_network)
     ]
-    return (dataclasses.replace(curve, points=()), summaries, frontiers, curve_table(curve, cutoff_date))
+    asked = (curve.period_date, curve.scenario, curve.settings, curve.sizes, curve.price_impacts, curve.flags)
+    return asked, summaries, frontiers, curve_table(curve, cutoff_date)
 
 
 CASES_WITH_FILES = {
@@ -768,6 +771,18 @@ def test_ac_025_a_leak_of_a_runner_is_caught(tmp_path, leak):
 
     seeds = (seed for seed in DRAWS if draw_source(seed)[2] == "comes out")
     assert len(list(itertools.islice(filter(differs, seeds), 5))) == 5
+
+
+def test_ac_026_what_gives_a_curve_or_a_frontier_needs_a_cutoff():
+    def a_curve(name: str) -> Curve: ...
+    def frontiers(name: str) -> tuple[Frontier, ...]: ...
+    def a_summary(name: str) -> EnsembleContagionSummary: ...
+    def of_a_group(group: GroupSummary) -> float: ...
+
+    module = a_module(a_curve=a_curve, frontiers=frontiers, a_summary=a_summary, of_a_group=of_a_group)
+    assert [rule for rule in broken_rules([module], []) if "without cutoff_date" in rule] == [
+        f"made_up.{name}: without cutoff_date" for name in ("a_curve", "frontiers", "a_summary", "of_a_group")
+    ]
 
 
 def test_ac_026_the_runners_and_the_summaries_have_their_cases():
