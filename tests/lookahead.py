@@ -5,20 +5,21 @@
 """
 
 import dataclasses
-import functools
 import importlib
 import inspect
 import math
 import pkgutil
 import random
+import sys
 import types
 import typing
 from calendar import monthrange
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, timedelta
 from typing import Any
 
 import polars as pl
+from pydantic import BaseModel
 
 from finnet_analytics.contracts import InstitutionBalance, InstitutionMarginSnapshot, SnapshotSource
 
@@ -56,13 +57,18 @@ def alter_the_future(panel: pl.DataFrame, cutoff_date: date, seed: int) -> pl.Da
     if not future:
         raise ValueError(f"nothing after {cutoff_date}: this draw would prove nothing")
 
+    # From time to time there is no later row at all: the cutoff is then the last month, and a function could notice.
+    if rng.random() < 0.2:
+        return pl.DataFrame(past, schema=panel.schema, orient="row")
+
     share_that_stays = rng.choice([0.0, 0.5, 1.0])
     altered = []
     for month, bank, group, amount in future:
         if rng.random() < share_that_stays:
             anything = rng.choice([math.nan, math.inf, -math.inf, 0.0, -1e300, 1e300, None, rng.gauss(0, 1e6)])
             new_group = rng.choice(["public", "private", "another", None])
-            altered.append((month, bank, new_group, anything if rng.random() < 0.8 else amount))
+            new_bank = rng.choice([bank, bank, bank, None])
+            altered.append((month, new_bank, new_group, anything if rng.random() < 0.8 else amount))
     # New rows, on any day, also of an institution that was not there. One of them the day after the cutoff.
     for days in [1, *(rng.randint(1, 900) for _ in range(rng.randint(0, 8)))]:
         bank = rng.choice(["B0", "B3", "NEW"])
@@ -76,14 +82,33 @@ def alter_the_future(panel: pl.DataFrame, cutoff_date: date, seed: int) -> pl.Da
 
 
 def _exactly(value: object) -> object:
-    """Something that is equal only if every bit is: `-0.0` is not `0.0`, and `NaN` is itself."""
+    """Something that is equal only if every bit is: `-0.0` is not `0.0`, and `NaN` is itself.
+
+    It goes inside whatever holds other things, because the text of a long table shows only its ends.
+    """
     if isinstance(value, pl.LazyFrame):
         value = value.collect()
     if isinstance(value, pl.Series):
         value = value.to_frame()
     if isinstance(value, pl.DataFrame):
         return dict(value.schema), repr(value.rows())
-    return repr(value)
+    if value is None or isinstance(value, bool | int | float | str | bytes | date):
+        return type(value), repr(value)
+    if isinstance(value, Mapping):
+        return type(value), [(_exactly(key), _exactly(inside)) for key, inside in value.items()]
+    if isinstance(value, list | tuple):
+        return type(value), [_exactly(inside) for inside in value]
+    if isinstance(value, set | frozenset):
+        return type(value), sorted(repr(_exactly(inside)) for inside in value)
+    if fields := _fields(type(value)):
+        return type(value), [(name, _exactly(getattr(value, name))) for name in fields]
+    raise TypeError(f"_exactly does not know how to compare {type(value).__name__}: teach it")
+
+
+def _fields(kind: type) -> list[str]:
+    if dataclasses.is_dataclass(kind):
+        return [field.name for field in dataclasses.fields(kind)]
+    return list(kind.model_fields) if issubclass(kind, BaseModel) else []
 
 
 def _outcome(function: Callable[..., object], panel: object, cutoff_date: date) -> object:
@@ -108,16 +133,32 @@ def assert_ignores_the_future(
 
 # The functions of the package
 
-PANELS = (pl.DataFrame, pl.LazyFrame, pl.Series, InstitutionMarginSnapshot)
+PANELS = (pl.DataFrame, pl.LazyFrame, pl.Series, InstitutionMarginSnapshot, InstitutionBalance)
 CONTRACT = (InstitutionMarginSnapshot, InstitutionBalance, SnapshotSource)
 
 
-def _parts(hint: object) -> Iterator[object]:
-    """A type and everything inside it: `dict[date, X] | None` has six parts."""
+def _parts(hint: object, seen: tuple[object, ...] = ()) -> Iterator[object]:
+    """A type and everything inside it: `dict[date, X] | None` has five parts.
+
+    It goes through other names of a type, the limits of a type variable and the fields of a class that only has data.
+    """
+    if any(hint is before for before in seen):
+        return
+    seen = (*seen, hint)
     yield hint
-    for argument in typing.get_args(hint):
-        for part in argument if isinstance(argument, list | tuple) else [argument]:
-            yield from _parts(part)
+    inside = list(typing.get_args(hint))
+    if isinstance(hint, typing.TypeAliasType):
+        inside.append(hint.__value__)
+    elif isinstance(hint, typing.NewType):
+        inside.append(hint.__supertype__)
+    elif isinstance(hint, typing.TypeVar):
+        inside += [hint.__bound__ or object] if not hint.__constraints__ else hint.__constraints__
+    elif isinstance(hint, list | tuple):
+        inside += hint
+    elif isinstance(hint, type) and hint not in PANELS and _fields(hint):
+        inside += typing.get_type_hints(hint).values()
+    for part in inside:
+        yield from _parts(part, seen)
 
 
 def _is_panel(hint: object) -> bool:
@@ -125,8 +166,12 @@ def _is_panel(hint: object) -> bool:
 
 
 def _says_nothing(hint: object) -> bool:
-    bare = (list, dict, tuple, set, frozenset)
-    return any(part in (Any, object, *bare) for part in _parts(hint) if not isinstance(part, str | int))
+    """`Any`, `object`, or a collection that does not say of what."""
+    whole = [part for part in _parts(hint) if isinstance(part, type)]
+    bare = [part for part in whole if part.__module__ in ("builtins", "collections", "collections.abc", "typing")]
+    return any(part is Any for part in _parts(hint)) or any(
+        part is object or (issubclass(part, Iterable) and part not in (str, bytes)) for part in bare
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -135,6 +180,10 @@ class Reading:
 
     problem: str | None
     needs_a_case: bool
+
+
+def _has_date(hint: object) -> bool:
+    return any(isinstance(part, type) and issubclass(part, date) for part in _parts(hint))
 
 
 def read(function: Callable[..., object]) -> Reading:
@@ -149,8 +198,9 @@ def read(function: Callable[..., object]) -> Reading:
     if vague := [name for name, hint in hints.items() if _says_nothing(hint)]:
         return Reading(f"with a type that says nothing: {', '.join(vague)}", False)
 
-    needs_a_case = any(_is_panel(hint) for hint in hints.values())
-    if not needs_a_case and "period_date" not in parameters:
+    asks_for_a_date = any(_has_date(hint) for name, hint in hints.items() if name not in ("cutoff_date", "return"))
+    needs_a_case = asks_for_a_date or any(_is_panel(hint) for hint in hints.values())
+    if not needs_a_case:
         return Reading(None, False)
     if "cutoff_date" not in parameters:
         return Reading("without cutoff_date", needs_a_case)
@@ -168,26 +218,57 @@ def modules_of(package: types.ModuleType) -> Iterator[types.ModuleType]:
 
 
 def functions_of(module: types.ModuleType) -> Iterator[tuple[str, Callable[..., object], bool]]:
-    """The public functions and methods written in a module, and whether each one has code to run.
+    """The public functions and methods of a module, and whether each one has code to run.
 
-    What an interface declares has none. The three types of the contract are left out.
+    What an interface declares has none. The three types of the contract are left out, and so is what the module only
+    imports: it is read where it was written.
     """
     for name, thing in vars(module).items():
-        if name.startswith("_"):
+        if name.startswith("_") or thing in CONTRACT or _is_imported(thing, module):
             continue
-        if isinstance(thing, functools.partial):
+        if isinstance(thing, type):
+            yield from _methods_of(thing, f"{module.__name__}.{name}")
+        elif callable(thing):
             yield f"{module.__name__}.{name}", thing, True
-        elif not callable(thing) or getattr(thing, "__module__", None) != module.__name__ or thing in CONTRACT:
+
+
+def _is_imported(thing: object, module: types.ModuleType) -> bool:
+    """Whether another module has this very thing under its own name. What a decorator returns is nowhere else."""
+    home = getattr(thing, "__module__", None)
+    if isinstance(thing, types.ModuleType) or type(thing).__module__ == "typing":
+        return True
+    if home == module.__name__ or not isinstance(home, str):
+        return False
+    found = sys.modules.get(home)
+    for part in getattr(thing, "__qualname__", "<nowhere>").split("."):
+        found = getattr(found, part, None)
+    return found is thing
+
+
+def _methods_of(kind: type, name: str) -> Iterator[tuple[str, Callable[..., object], bool]]:
+    is_interface = bool(vars(kind).get("_is_protocol"))
+    seen = set()
+    for base in kind.__mro__:
+        # What comes from a library is not ours to read. A base of the package is, also if it is private.
+        if base.__module__.partition(".")[0] != kind.__module__.partition(".")[0]:
             continue
-        elif not isinstance(thing, type):
-            yield f"{module.__name__}.{name}", thing, True
-        else:
-            is_interface = bool(vars(thing).get("_is_protocol"))
-            for member, value in vars(thing).items():
-                # The `__init__` of a dataclass is not written by anybody, and does nothing.
-                written = member == "__call__" or (member == "__init__" and not dataclasses.is_dataclass(thing))
-                if member.startswith("_") and not (written and not is_interface):
-                    continue
-                value = value.fget if isinstance(value, property) else getattr(value, "__func__", value)
-                if callable(value) and not isinstance(value, type):
-                    yield f"{module.__name__}.{name}.{member}", value, not is_interface
+        for member, value in vars(base).items():
+            if member in seen:
+                continue
+            seen.add(member)
+            if isinstance(value, type):
+                if not member.startswith("_"):
+                    yield from _methods_of(value, f"{name}.{member}")
+                continue
+            for attribute in ("fget", "func", "__func__"):
+                value = getattr(value, attribute, None) or value
+            if callable(value) and (not member.startswith("_") or _is_written_operator(member, value)):
+                yield f"{name}.{member}", value, not is_interface
+
+
+def _is_written_operator(member: str, value: object) -> bool:
+    """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass or an interface are not."""
+    code = getattr(inspect.unwrap(value), "__code__", None)
+    is_operator = member.startswith("__") and member.endswith("__")
+    is_made = code is None or code.co_filename == "<string>" or value.__module__ in ("typing", "dataclasses")
+    return is_operator and not is_made

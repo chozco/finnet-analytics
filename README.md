@@ -54,7 +54,7 @@ uv run pytest --cov
 
 It fails below 90 % covered, lines and branches together.
 
-**A new function that takes or returns a panel or balance sheets** takes a `cutoff_date`, has its types written, and adds its case to `CASES` in `tests/test_lookahead.py`. That test alters at random everything after the cutoff and asks for the same output. Without the case, the tests fail.
+**A new function that takes or returns a panel or balance sheets, or asks for a month,** takes a `cutoff_date`, has its types written, and adds its case to `CASES` in `tests/test_lookahead.py`. That test alters at random everything after the cutoff and asks for the same output. Without the case, the tests fail.
 
 ## License & Citation
 
