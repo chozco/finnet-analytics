@@ -21,6 +21,7 @@ from typing import Any
 import polars as pl
 from pydantic import BaseModel
 
+from finnet_analytics.connectors.bcra import AbsentInstitution, MonthReport
 from finnet_analytics.contracts import InstitutionBalance, InstitutionMarginSnapshot, SnapshotSource
 
 # The made-up panel
@@ -124,7 +125,7 @@ def assert_ignores_the_future(
 ) -> None:
     """`function` gives the same with `panel` and with `altered`, which only differ after the cutoff.
 
-    For a connector, `panel` and `altered` are its two sources, and `function` builds it and reads from it.
+    For a connector, `panel` and `altered` are two of them, each one over its files, and `function` reads from it.
     """
     before = _outcome(function, panel, cutoff_date)
     after = _outcome(function, altered, cutoff_date)
@@ -134,6 +135,8 @@ def assert_ignores_the_future(
 # The functions of the package
 
 PANELS = (pl.DataFrame, pl.LazyFrame, pl.Series, InstitutionMarginSnapshot, InstitutionBalance)
+# What a connector says of a month comes from a panel too.
+PANELS += (AbsentInstitution, MonthReport)
 CONTRACT = (InstitutionMarginSnapshot, InstitutionBalance, SnapshotSource)
 
 
@@ -186,8 +189,11 @@ def _has_date(hint: object) -> bool:
     return any(isinstance(part, type) and issubclass(part, date) for part in _parts(hint))
 
 
-def read(function: Callable[..., object]) -> Reading:
-    """Whether a function touches a panel, and what is missing in its signature."""
+def read(function: Callable[..., object], *, of_a_source: bool = False) -> Reading:
+    """Whether a function touches a panel, and what is missing in its signature.
+
+    `of_a_source` is for the methods of a connector: they have a whole source in `self`, whatever they take and return.
+    """
     try:
         parameters = [name for name in inspect.signature(function).parameters if name not in ("self", "cls")]
         hints = typing.get_type_hints(function)
@@ -199,7 +205,7 @@ def read(function: Callable[..., object]) -> Reading:
         return Reading(f"with a type that says nothing: {', '.join(vague)}", False)
 
     asks_for_a_date = any(_has_date(hint) for name, hint in hints.items() if name not in ("cutoff_date", "return"))
-    needs_a_case = asks_for_a_date or any(_is_panel(hint) for hint in hints.values())
+    needs_a_case = of_a_source or asks_for_a_date or any(_is_panel(hint) for hint in hints.values())
     if not needs_a_case:
         return Reading(None, False)
     if "cutoff_date" not in parameters:
@@ -209,6 +215,15 @@ def read(function: Callable[..., object]) -> Reading:
     if hints["cutoff_date"] is not date:
         return Reading("with a cutoff_date that is not a date", needs_a_case)
     return Reading(None, needs_a_case)
+
+
+def is_of_a_source(name: str, module: types.ModuleType) -> bool:
+    """Whether `name`, as `functions_of` says it, is a method of a class with `load_snapshot`. To make one is not."""
+    *path, member = name.removeprefix(f"{module.__name__}.").split(".")
+    owner: object = module
+    for part in path:
+        owner = getattr(owner, part)
+    return isinstance(owner, type) and hasattr(owner, "load_snapshot") and member != "__init__"
 
 
 def modules_of(package: types.ModuleType) -> Iterator[types.ModuleType]:
@@ -266,9 +281,12 @@ def _methods_of(kind: type, name: str) -> Iterator[tuple[str, Callable[..., obje
                 yield f"{name}.{member}", value, not is_interface
 
 
+MAKERS = ("typing", "dataclasses", "pydantic")
+
+
 def _is_written_operator(member: str, value: object) -> bool:
-    """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass or an interface are not."""
+    """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass, a model or an interface are not."""
     code = getattr(inspect.unwrap(value), "__code__", None)
     is_operator = member.startswith("__") and member.endswith("__")
-    is_made = code is None or code.co_filename == "<string>" or value.__module__ in ("typing", "dataclasses")
+    is_made = code is None or code.co_filename == "<string>" or value.__module__.partition(".")[0] in MAKERS
     return is_operator and not is_made

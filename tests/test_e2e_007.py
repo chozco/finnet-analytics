@@ -87,7 +87,8 @@ def test_ac_011_what_a_connector_gives_can_be_read_again():
 
 
 def test_the_example_of_the_readme_gives_what_it_says():
-    code = re.search(r"```python\n(.*?)```", (ROOT / "README.md").read_text(encoding="utf-8"), re.DOTALL).group(1)
+    examples = re.findall(r"```python\n(.*?)```", (ROOT / "README.md").read_text(encoding="utf-8"), re.DOTALL)
+    (code,) = (example for example in examples if "window_up_to_cutoff" in example)
     names = {}
     exec(code, names)
     panel = names["panel"]
