@@ -150,8 +150,9 @@ def test_ac_008_one_byte(tmp_path):
 def test_ac_019_the_group_is_never_guessed(tmp_path):
     march = EDITIONS["201103"]
     missing = {bank: text for bank, text in march.items() if bank != "00515"}
+    without = opened(tmp_path / "missing", editions=EDITIONS | {"201103": missing})
     with pytest.raises(MonthRejectedError, match="NO_GROUP 00448"):
-        opened(tmp_path / "missing", editions=EDITIONS | {"201103": missing}).load_snapshot(MARCH, MARCH)
+        without.load_snapshot(MARCH, MARCH)
     unknown = opened(tmp_path / "unknown", editions=EDITIONS | {"201103": march | {"00300": "Bancos Digitales"}})
     with pytest.raises(SourceFileError, match="Bancos Digitales"):
         unknown.load_snapshot(MARCH, MARCH)
@@ -216,8 +217,9 @@ def test_ac_006_and_ac_007_around_the_limits(tmp_path, account, amount, field):
     three = amount * 3 // 4
     month = opened(tmp_path / "small", crisis=system(three)).load_month(JANUARY, JANUARY)
     assert [note.amount for note in month.report.adjustments] == [3]
+    large = opened(tmp_path / "large", crisis=system(amount))
     with pytest.raises(MonthRejectedError, match=f"NEGATIVE_AMOUNT 00011: {field}.* is -4"):
-        opened(tmp_path / "large", crisis=system(amount)).load_month(JANUARY, JANUARY)
+        large.load_month(JANUARY, JANUARY)
 
 
 def test_ac_011_where_it_comes_from(tmp_path):
@@ -231,8 +233,9 @@ def test_ac_001_to_ac_003_a_document_that_does_not_close(tmp_path):
     document = json.loads((tmp_path / "201103.json").read_bytes())
     document["institutions"][0]["equity"] += 1
     document["institutions"][2]["liquid_assets"] += 1
+    data = json.dumps(document).encode()
     with pytest.raises(ValueError, match=r"(?s)IDENTITY_MISMATCH 00011.*HOLDINGS_EXCEED_ASSETS 00448"):
-        InstitutionMarginSnapshot.from_json(json.dumps(document).encode())
+        InstitutionMarginSnapshot.from_json(data)
 
 
 def test_ac_024_without_any_file():

@@ -201,8 +201,9 @@ def test_ac_012_an_error_names_the_field_and_not_the_amount():
 
 def problems_of(document) -> list[str]:
     """What the rules say of a document, one line for each problem."""
+    data = json.dumps(document).encode()
     with pytest.raises(ValidationError) as error:
-        InstitutionMarginSnapshot.from_json(json.dumps(document).encode())
+        InstitutionMarginSnapshot.from_json(data)
     (only,) = error.value.errors()
     assert only["type"] == "contract_rule"
     return only["msg"].split("\n")

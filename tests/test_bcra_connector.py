@@ -38,8 +38,9 @@ def connector(folder, balances=SMALL_SYSTEM, editions=EDITIONS, repo_collateral=
 
 
 def reasons(folder, balances, day=JANUARY, **more):
+    bcra = connector(folder, balances, **more)
     with pytest.raises(MonthRejectedError) as error:
-        connector(folder, balances, **more).load_month(day, day)
+        bcra.load_month(day, day)
     assert str(error.value).split("\n") == [f"{day:%Y-%m} cannot be used", *error.value.reasons]
     assert error.value.month == f"{day:%Y-%m}"
     return list(error.value.reasons)
@@ -141,8 +142,9 @@ def test_ac_007_one_bank_is_not_a_system(tmp_path):
 
 
 def test_ac_007_the_error_goes_through_another_process(tmp_path):
+    bcra = connector(tmp_path, rows("201101", b=B))
     with pytest.raises(MonthRejectedError) as error:
-        connector(tmp_path, rows("201101", b=B)).load_month(JANUARY, JANUARY)
+        bcra.load_month(JANUARY, JANUARY)
     for again in (pickle.loads(pickle.dumps(error.value)), copy.copy(error.value)):
         assert (str(again), again.month, again.reasons) == (str(error.value), "2011-01", error.value.reasons)
 

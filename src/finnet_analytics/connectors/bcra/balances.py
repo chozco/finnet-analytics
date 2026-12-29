@@ -86,18 +86,7 @@ def _balance(row: dict[str, int], repo_collateral: bool) -> _Balance:
     equity = row["assets"] - row["liabilities"]
     other_liabilities = row["liabilities"] - row["deposits"] - row["loans_taken"]
 
-    government = row["government"] + (row["government_in_repos"] if repo_collateral else 0)
-    central_bank = row["central_bank"] + (row["central_bank_in_repos"] if repo_collateral else 0)
-    subtracted = max(-row["subtracted_from_government"], 0)
-    government += row["subtracted_from_government"]
-    if government < 0:
-        # What is subtracted and does not fit in the government goes against the central bank, as far as it goes. What
-        # was negative by itself does not.
-        netted = min(-government, max(central_bank, 0), subtracted)
-        government, central_bank = government + netted, central_bank - netted
-        if netted:
-            bank.note("NET_SECURITIES", netted)
-
+    government, central_bank = _securities(bank, row, repo_collateral)
     # A negative group is a debt with somebody: it goes to the other side, and the assets grow by the same.
     in_debt = {
         name: -row[name]
@@ -118,14 +107,11 @@ def _balance(row: dict[str, int], repo_collateral: bool) -> _Balance:
         bank.note("CREDIT_TO_ZERO", -private_credit)
         private_credit = 0
 
-    given, taken = row["loans_given"], row["loans_taken"]
-    after_the_cash = assets
-    if taken < 0 and _is_small(taken, after_the_cash, equity):
-        bank.note("CALL_RECLASSIFIED", -taken)
-        assets, taken = assets - taken, 0
-    if given < 0 and _is_small(given, after_the_cash, equity):
-        bank.note("CALL_RECLASSIFIED", -given)
-        assets, other_liabilities, given = assets - given, other_liabilities - given, 0
+    given, taken = _loans(bank, row, assets, equity)
+    # What had the wrong sign is on the other side now. Taken, somebody owes it to the bank; given, the bank owes it.
+    owed = given - row["loans_given"]
+    assets += taken - row["loans_taken"] + owed
+    other_liabilities += owed
 
     bank.amounts = {
         "external_assets": assets - given,
@@ -146,6 +132,40 @@ def _balance(row: dict[str, int], repo_collateral: bool) -> _Balance:
         "sovereign_securities_at_cost": min(row["government_at_cost"], max(government, 0)),
         "central_bank_puts": row["central_bank_puts"],
     }
+    _reject_what_is_negative(bank, central_bank)
+    return bank
+
+
+def _securities(bank: _Balance, row: dict[str, int], repo_collateral: bool) -> tuple[int, int]:
+    """The ones of the government and the ones of the central bank, after what is subtracted from them."""
+    government = row["government"] + (row["government_in_repos"] if repo_collateral else 0)
+    central_bank = row["central_bank"] + (row["central_bank_in_repos"] if repo_collateral else 0)
+    subtracted = max(-row["subtracted_from_government"], 0)
+    government += row["subtracted_from_government"]
+    if government < 0:
+        # What is subtracted and does not fit in the government goes against the central bank, as far as it goes. What
+        # was negative by itself does not.
+        netted = min(-government, max(central_bank, 0), subtracted)
+        government, central_bank = government + netted, central_bank - netted
+        if netted:
+            bank.note("NET_SECURITIES", netted)
+    return government, central_bank
+
+
+def _loans(bank: _Balance, row: dict[str, int], assets: int, equity: int) -> tuple[int, int]:
+    """The loans given and taken. One with the wrong sign, if it is small, is left in 0. Both have the same limits."""
+    left = []
+    for name in ("loans_taken", "loans_given"):
+        amount = row[name]
+        if amount < 0 and _is_small(amount, assets, equity):
+            bank.note("CALL_RECLASSIFIED", -amount)
+            amount = 0
+        left.append(amount)
+    taken, given = left
+    return given, taken
+
+
+def _reject_what_is_negative(bank: _Balance, central_bank: int) -> None:
     for name, amount in bank.amounts.items():
         # The contract only lets the equity be negative.
         if amount < 0 and name != "equity":
@@ -153,7 +173,6 @@ def _balance(row: dict[str, int], repo_collateral: bool) -> _Balance:
     if central_bank < 0 <= bank.amounts["central_bank_securities"]:
         # The repos would hide it: a security that is negative is not corrected.
         bank.reject("central_bank_securities, without the repos,", central_bank)
-    return bank
 
 
 def _is_small(negative: int, assets: int, equity: int) -> bool:

@@ -29,7 +29,7 @@ Import-Csv $table | ForEach-Object {
   $file = "data\raw\bcra\$($_.archive)"
   if (-not (Test-Path $file)) { curl.exe -sS --fail -A "Mozilla/5.0" -o $file $_.url }
 }
-uv run --script tools\extract_bcra.py $table data
+uv run --script tools\extract_bcra.py
 ```
 
 Each file is compared with its fingerprint. If the BCRA changed one, it stops.
