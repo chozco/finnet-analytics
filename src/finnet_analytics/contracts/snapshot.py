@@ -1,16 +1,27 @@
 """`InstitutionMarginSnapshot` 1.1: the balance sheets of a whole system at the end of one month.
 
-The canonical copy is the JSON Schema of the logbook, in `contracts/`. These types check its shape: the fields, their
-types and their signs. **They do not check yet the seven rules between fields**, such as the balance identity: those
-arrive with the first connector.
+The canonical copy is the JSON Schema of the logbook, in `contracts/`, and its text. These types check both: the shape,
+which is the fields, their types and their signs; and the rules between fields, such as the balance identity.
 """
 
 import re
+import sys
 from calendar import monthrange
+from collections import Counter
+from collections.abc import Iterator
 from datetime import date
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 # An error says which field is wrong, and not the amount that a bank had there.
 # A bank is checked again when it goes into a document, because `model_copy` checks nothing.
@@ -32,6 +43,11 @@ _Text = Annotated[str, Field(min_length=1)]
 _Finite = Annotated[float, Field(allow_inf_nan=False)]
 _Day = Annotated[date, BeforeValidator(_day_as_written)]
 _Amount = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+def _rounding(size: float) -> float:
+    """What adding a few amounts of this size may lose. It is the allowance of `finnet-core`."""
+    return 8 * sys.float_info.epsilon * abs(size)
 
 
 class SnapshotSource(BaseModel):
@@ -70,9 +86,50 @@ class InstitutionBalance(BaseModel):
     sovereign_securities_at_cost: _Amount
     central_bank_puts: _Amount
 
+    def _excesses(self) -> Iterator[tuple[str, float]]:
+        """What does not fit in the amount that contains it, and by how much: rules 2, 5, 6 and 7 of the contract."""
+        holdings = (
+            self.liquid_assets
+            + self.sovereign_securities
+            + self.central_bank_securities
+            + self.private_credit
+            + self.public_sector_loans
+        )
+        if holdings > self.external_assets + _rounding(self.external_assets):
+            yield "", holdings - self.external_assets
+
+        dollars_in_reserve = self.foreign_currency_central_bank_reserves
+        dollars_in_cash = self.foreign_currency_liquid_assets
+        # The dollars at the central bank are in both amounts, and count once.
+        cash = (self.central_bank_reserves - dollars_in_reserve) + dollars_in_cash
+        for name, part, total in [
+            ("foreign_currency_deposits", self.foreign_currency_deposits, self.external_deposits),
+            ("sovereign_securities_at_cost", self.sovereign_securities_at_cost, self.sovereign_securities),
+            (
+                "foreign_currency_central_bank_reserves",
+                dollars_in_reserve,
+                min(self.central_bank_reserves, dollars_in_cash),
+            ),
+            ("liquid_assets", cash, self.liquid_assets),
+        ]:
+            if part > total + _rounding(total):
+                yield name, part - total
+
+    def _gap(self, tolerance: float) -> float | None:
+        """By how much assets and liabilities differ, if it is more than the tolerance: rule 1 of the contract."""
+        assets = self.external_assets + self.interbank_assets_total
+        liabilities = self.external_deposits + self.other_liabilities + self.interbank_liabilities_total
+        gap = assets - liabilities - self.equity
+        allowed = tolerance + _rounding(assets + liabilities + abs(self.equity))
+        return None if abs(gap) <= allowed else gap
+
 
 class InstitutionMarginSnapshot(BaseModel):
     """The balance sheets of every institution of a system at `period_date`, the last day of a month.
+
+    A document that breaks a rule of the contract is not built. The error has one line for each problem, and each line
+    starts with the code of the contract: `IDENTITY_MISMATCH`, `HOLDINGS_EXCEED_ASSETS`, `PART_EXCEEDS_TOTAL` or
+    `DUPLICATE_INSTITUTION`.
 
     To change something, build another one: `model_copy` does not check what it is given.
     """
@@ -94,6 +151,26 @@ class InstitutionMarginSnapshot(BaseModel):
         if day.day != monthrange(day.year, day.month)[1]:
             raise ValueError(f"{day} is not the last day of its month")
         return day
+
+    @model_validator(mode="after")
+    def _follows_the_rules(self) -> Self:
+        if problems := list(self._problems()):
+            raise PydanticCustomError("contract_rule", "{problems}", {"problems": "\n".join(problems)})
+        return self
+
+    def _problems(self) -> Iterator[str]:
+        for bank, times in Counter(bank.institution_id for bank in self.institutions).items():
+            if times > 1:
+                yield f"DUPLICATE_INSTITUTION {bank} on {self.period_date}: {times} times"
+        for bank in self.institutions:
+            where = f"{bank.institution_id} on {self.period_date}"
+            for part, excess in bank._excesses():
+                if part:
+                    yield f"PART_EXCEEDS_TOTAL {where}: {part} by {excess}"
+                else:
+                    yield f"HOLDINGS_EXCEED_ASSETS {where}: by {excess}"
+            if (gap := bank._gap(self.identity_tolerance)) is not None:
+                yield f"IDENTITY_MISMATCH {where}: assets and liabilities differ by {gap}"
 
     @classmethod
     def from_json(cls, data: bytes) -> Self:

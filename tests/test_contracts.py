@@ -21,10 +21,11 @@ VALIDATOR = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
 
 
 def type_accepts(document) -> bool:
+    """Whether the shape is right. The rules between fields are not in the schema, and have their own tests."""
     try:
         InstitutionMarginSnapshot.from_json(json.dumps(document).encode())
-    except ValidationError:
-        return False
+    except ValidationError as error:
+        return {problem["type"] for problem in error.errors()} == {"contract_rule"}
     return True
 
 
@@ -42,9 +43,10 @@ def test_ac_011_every_number_comes_back_the_same():
     numbers = [0.1 + 0.2, 1e-300, 1.7976931348623157e308, 94500146532.123456, 5e-324, 2.0**53 + 2]
     for bank in document["institutions"]:
         for number in numbers:
-            bank["equity"] = -number
+            # The only amount that no rule compares with another.
+            bank["central_bank_puts"] = number
             back = InstitutionMarginSnapshot.from_json(json.dumps(document).encode())
-            assert back.institutions[document["institutions"].index(bank)].equity == -number
+            assert back.institutions[document["institutions"].index(bank)].central_bank_puts == number
             assert json.loads(back.to_json()) == document
 
 
@@ -192,3 +194,133 @@ def test_ac_012_an_error_names_the_field_and_not_the_amount():
     with pytest.raises(ValidationError, match=r"institutions\.0\.external_assets") as error:
         InstitutionMarginSnapshot.from_json(text.encode())
     assert "98765" not in str(error.value)
+
+
+# Plan 008: the seven rules between fields
+
+
+def problems_of(document) -> list[str]:
+    """What the rules say of a document, one line for each problem."""
+    with pytest.raises(ValidationError) as error:
+        InstitutionMarginSnapshot.from_json(json.dumps(document).encode())
+    (only,) = error.value.errors()
+    assert only["type"] == "contract_rule"
+    return only["msg"].split("\n")
+
+
+def example_with(**amounts):
+    """The example of the contract, with other amounts in its first bank."""
+    document = json.loads(EXAMPLE)
+    document["institutions"][0] |= amounts
+    return document
+
+
+# The first bank has: external assets 100, of them 20 liquid, 10 government, 60 private and 5 public; deposits 75 and
+# loans taken 20; equity 5. The expected gaps are by hand.
+@pytest.mark.parametrize(
+    ("amounts", "problem"),
+    [
+        ({"equity": 7.5}, "IDENTITY_MISMATCH B1 on 2026-10-31: assets and liabilities differ by -2.5"),
+        ({"other_liabilities": 1.0}, "IDENTITY_MISMATCH B1 on 2026-10-31: assets and liabilities differ by -1.0"),
+        ({"private_credit": 68.0}, "HOLDINGS_EXCEED_ASSETS B1 on 2026-10-31: by 3.0"),
+        ({"central_bank_securities": 5.5}, "HOLDINGS_EXCEED_ASSETS B1 on 2026-10-31: by 0.5"),
+        ({"foreign_currency_deposits": 76.0}, "PART_EXCEEDS_TOTAL B1 on 2026-10-31: foreign_currency_deposits by 1.0"),
+        (
+            {"sovereign_securities_at_cost": 12.0},
+            "PART_EXCEEDS_TOTAL B1 on 2026-10-31: sovereign_securities_at_cost by 2.0",
+        ),
+        # The account at the central bank has 8, of them 3 in dollars; the dollars in cash are 5.
+        (
+            {"foreign_currency_central_bank_reserves": 5.5},
+            "PART_EXCEEDS_TOTAL B1 on 2026-10-31: foreign_currency_central_bank_reserves by 0.5",
+        ),
+        (
+            {"foreign_currency_central_bank_reserves": 9.0, "foreign_currency_liquid_assets": 10.0},
+            "PART_EXCEEDS_TOTAL B1 on 2026-10-31: foreign_currency_central_bank_reserves by 1.0",
+        ),
+        # 8 - 3 of pesos at the central bank, and 17 in dollars, over 20 in cash.
+        ({"foreign_currency_liquid_assets": 17.0}, "PART_EXCEEDS_TOTAL B1 on 2026-10-31: liquid_assets by 2.0"),
+    ],
+)
+def test_ac_001_each_rule_has_its_error(amounts, problem):
+    assert problems_of(example_with(**amounts)) == [problem]
+
+
+def test_ac_001_an_institution_twice():
+    document = json.loads(EXAMPLE)
+    document["institutions"].append(document["institutions"][1])
+    document["institutions"].append(document["institutions"][1])
+    assert problems_of(document) == ["DUPLICATE_INSTITUTION B2 on 2026-10-31: 3 times"]
+
+
+def test_ac_001_puts_may_be_more_than_the_securities():
+    assert type_accepts(example_with(central_bank_puts=1e9))
+
+
+def test_ac_001_the_rules_are_checked_too_when_it_is_built_in_python():
+    snapshot = InstitutionMarginSnapshot.from_json(EXAMPLE)
+    fields = {name: getattr(snapshot, name) for name in InstitutionMarginSnapshot.model_fields}
+    wrong = snapshot.institutions[0].model_copy(update={"equity": 6.0})
+    with pytest.raises(ValidationError, match="IDENTITY_MISMATCH B1"):
+        InstitutionMarginSnapshot(**fields | {"institutions": (wrong, *snapshot.institutions[1:])})
+
+
+EPSILON = 2.0**-52
+
+
+@pytest.mark.parametrize(
+    ("at_the_limit", "over"),
+    [
+        # Rule 1: the tolerance of 0.5, and the allowance over 100 + 95.5 + 5, which is what is added.
+        ({"other_liabilities": 0.5}, {"other_liabilities": 0.5 + 16 * EPSILON * 256}),
+        # Rule 2: 20 + 10 + 60 + 5 + 5 is 100, and the allowance is 8 epsilon of 100.
+        ({"central_bank_securities": 5.0 + 800 * EPSILON}, {"central_bank_securities": 5.0 + 960 * EPSILON}),
+        # Rules 5, 6 and 7: 8 epsilon of 75, of 10, of 5 and of 20.
+        ({"foreign_currency_deposits": 75 * (1 + 8 * EPSILON)}, {"foreign_currency_deposits": 75 * (1 + 12 * EPSILON)}),
+        (
+            {"sovereign_securities_at_cost": 10 * (1 + 8 * EPSILON)},
+            {"sovereign_securities_at_cost": 10 * (1 + 12 * EPSILON)},
+        ),
+        (
+            {"foreign_currency_central_bank_reserves": 5 * (1 + 8 * EPSILON)},
+            {"foreign_currency_central_bank_reserves": 5 * (1 + 12 * EPSILON)},
+        ),
+        ({"foreign_currency_liquid_assets": 15.0}, {"foreign_currency_liquid_assets": 15 * (1 + 16 * EPSILON)}),
+    ],
+)
+def test_ac_002_at_the_limit_and_one_step_over(at_the_limit, over):
+    for amounts, accepted in [(at_the_limit, True), (over, False)]:
+        document = example_with(**amounts)
+        document["identity_tolerance"] = 0.5
+        if accepted:
+            InstitutionMarginSnapshot.from_json(json.dumps(document).encode())
+        else:
+            assert len(problems_of(document)) == 1
+
+
+def test_ac_002_decimals_that_are_not_exact():
+    # 0.1 + 0.2 is not 0.3 in binary: without the allowance, this balance sheet would be rejected.
+    nothing = dict.fromkeys(json.loads(EXAMPLE)["institutions"][0], 0.0)
+    ids = {"institution_id": "B1", "institution_group": "x"}
+    amounts = {"external_assets": 0.3, "external_deposits": 0.1, "other_liabilities": 0.2}
+    document = example_with(**nothing | ids | amounts)
+    document["identity_tolerance"] = 0.0
+    assert 0.3 - (0.1 + 0.2) != 0
+    InstitutionMarginSnapshot.from_json(json.dumps(document).encode())
+
+
+def test_ac_003_every_problem_is_said():
+    document = example_with(equity=7.5, private_credit=68.0, foreign_currency_deposits=76.0)
+    document["institutions"][1]["equity"] += 1
+    assert [line.split(" on ")[0] for line in problems_of(document)] == [
+        "HOLDINGS_EXCEED_ASSETS B1",
+        "PART_EXCEEDS_TOTAL B1",
+        "IDENTITY_MISMATCH B1",
+        "IDENTITY_MISMATCH B2",
+    ]
+
+
+def test_ac_001_the_message_says_the_gap_and_not_the_amounts():
+    document = example_with(equity=98765.0)
+    assert "98765" not in problems_of(document)[0]
+    assert "-98760.0" in problems_of(document)[0]
