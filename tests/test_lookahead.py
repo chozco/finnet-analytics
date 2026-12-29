@@ -6,7 +6,7 @@ import re
 import types
 from calendar import monthrange
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, NewType, Protocol, TypeVar
 
 import polars as pl
@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 import finnet_analytics
 from finnet_analytics import filter_up_to_cutoff, require_period, window_up_to_cutoff
+from finnet_analytics.connectors import SyntheticConnector
 from finnet_analytics.contracts import InstitutionBalance, InstitutionMarginSnapshot
 
 DRAWS = range(300)
@@ -26,9 +27,20 @@ def the_first_month_can_be_asked_for(panel, cutoff_date):
     return require_period(filter_up_to_cutoff(panel, cutoff_date)["period_date"].min(), cutoff_date)
 
 
+def last_month_closed(cutoff_date: date) -> date:
+    return (cutoff_date + timedelta(days=1)).replace(day=1) - timedelta(days=1)
+
+
+def a_made_up_month(_, cutoff_date):
+    # It has no source: what could look ahead is a generator that goes from month to month.
+    connector = SyntheticConnector(seed=1, institutions=12)
+    return connector.load_snapshot(last_month_closed(cutoff_date), cutoff_date)
+
+
 # Every function that takes or returns a panel or balance sheets, or asks for a month.
 # A plan that adds one adds its case.
 CASES = {
+    "finnet_analytics.connectors.synthetic.SyntheticConnector.load_snapshot": a_made_up_month,
     "finnet_analytics.cutoff.guard.filter_up_to_cutoff": filter_up_to_cutoff,
     "finnet_analytics.cutoff.guard.require_period": the_first_month_can_be_asked_for,
     "finnet_analytics.cutoff.guard.window_up_to_cutoff": functools.partial(window_up_to_cutoff, months=2),
