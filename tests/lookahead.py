@@ -22,7 +22,13 @@ import polars as pl
 from pydantic import BaseModel
 
 from finnet_analytics.connectors.bcra import AbsentInstitution, MonthReport
-from finnet_analytics.contracts import InstitutionBalance, InstitutionMarginSnapshot, SnapshotSource
+from finnet_analytics.contracts import (
+    EnsembleContagionSummary,
+    InstitutionBalance,
+    InstitutionMarginSnapshot,
+    SnapshotSource,
+    StressSpec,
+)
 
 # The made-up panel
 
@@ -137,7 +143,8 @@ def assert_ignores_the_future(
 PANELS = (pl.DataFrame, pl.LazyFrame, pl.Series, InstitutionMarginSnapshot, InstitutionBalance)
 # What a connector says of a month comes from a panel too.
 PANELS += (AbsentInstitution, MonthReport)
-CONTRACT = (InstitutionMarginSnapshot, InstitutionBalance, SnapshotSource)
+# They only read and write a document: nothing is computed in them.
+CONTRACT = (InstitutionMarginSnapshot, InstitutionBalance, SnapshotSource, StressSpec, EnsembleContagionSummary)
 
 
 def _parts(hint: object, seen: tuple[object, ...] = ()) -> Iterator[object]:
@@ -235,7 +242,7 @@ def modules_of(package: types.ModuleType) -> Iterator[types.ModuleType]:
 def functions_of(module: types.ModuleType) -> Iterator[tuple[str, Callable[..., object], bool]]:
     """The public functions and methods of a module, and whether each one has code to run.
 
-    What an interface declares has none. The three types of the contract are left out, and so is what the module only
+    What an interface declares has none. The types of the three contracts are left out, and so is what the module only
     imports: it is read where it was written.
     """
     for name, thing in vars(module).items():

@@ -32,7 +32,15 @@ import finnet_analytics
 from finnet_analytics import NoDataError, filter_up_to_cutoff, require_period, window_up_to_cutoff
 from finnet_analytics.connectors import BcraConnector, MonthRejectedError, SyntheticConnector
 from finnet_analytics.connectors.bcra import AbsentInstitution, BcraMonth
-from finnet_analytics.contracts import InstitutionBalance, InstitutionMarginSnapshot
+from finnet_analytics.contracts import (
+    Everyone,
+    InstitutionBalance,
+    InstitutionMarginSnapshot,
+    PrivateCreditLoss,
+    Sparse,
+    StressSpec,
+)
+from finnet_analytics.runners import run
 
 DRAWS = range(300)
 
@@ -52,11 +60,32 @@ def a_made_up_month(_, cutoff_date):
     return connector.load_snapshot(last_month_closed(cutoff_date), cutoff_date)
 
 
+def a_run_of_a_made_up_month(_, cutoff_date):
+    snapshot = a_made_up_month(_, cutoff_date)
+    return run(snapshot, A_LOSS.model_copy(update={"snapshot_date": snapshot.period_date}), cutoff_date)
+
+
+A_LOSS = StressSpec(
+    schema_version="1.1",
+    snapshot_date=date(2018, 1, 31),
+    seed=1,
+    ensemble_size=10,
+    network=Sparse(target_density=0.1),
+    other_liabilities_rank="pari_passu",
+    shocks=(PrivateCreditLoss(target=Everyone(), fraction=0.2),),
+    price_impact=None,
+    exercise_central_bank_puts=None,
+    tolerance=1e-9,
+    max_iterations=1000,
+)
+
+
 # Every function that takes or returns a panel or balance sheets, or asks for a month.
 # A plan that adds one adds its case.
 CASES = {
     "finnet_analytics.connectors.synthetic.SyntheticConnector.load_snapshot": a_made_up_month,
     "finnet_analytics.cutoff.guard.filter_up_to_cutoff": filter_up_to_cutoff,
+    "finnet_analytics.runners.engine.run": a_run_of_a_made_up_month,
     "finnet_analytics.cutoff.guard.require_period": the_first_month_can_be_asked_for,
     "finnet_analytics.cutoff.guard.window_up_to_cutoff": functools.partial(window_up_to_cutoff, months=2),
 }
