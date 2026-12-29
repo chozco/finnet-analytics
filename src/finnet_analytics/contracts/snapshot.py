@@ -4,7 +4,6 @@ The canonical copy is the JSON Schema of the logbook, in `contracts/`, and its t
 which is the fields, their types and their signs; and the rules between fields, such as the balance identity.
 """
 
-import re
 import sys
 from calendar import monthrange
 from collections import Counter
@@ -12,37 +11,9 @@ from collections.abc import Iterator, Mapping
 from datetime import date
 from typing import Annotated, Literal, Self
 
-from pydantic import (
-    BaseModel,
-    BeforeValidator,
-    ConfigDict,
-    Field,
-    ValidationInfo,
-    field_validator,
-    model_validator,
-)
-from pydantic_core import PydanticCustomError
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-# An error says which field is wrong, and not the amount that a bank had there.
-# A bank is checked again when it goes into a document, because `model_copy` checks nothing.
-_SHAPE = ConfigDict(
-    strict=True, extra="forbid", frozen=True, hide_input_in_errors=True, revalidate_instances="always"
-)
-
-
-def _day_as_written(value: object, info: ValidationInfo) -> object:
-    """In a document, a date is YYYY-MM-DD. pydantic alone also takes "0", as seconds since 1970."""
-    if info.mode != "json" or not isinstance(value, str):
-        return value
-    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        raise ValueError("a date is written YYYY-MM-DD")
-    return date.fromisoformat(value)
-
-
-_Text = Annotated[str, Field(min_length=1)]
-_Finite = Annotated[float, Field(allow_inf_nan=False)]
-_Day = Annotated[date, BeforeValidator(_day_as_written)]
-_Amount = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+from finnet_analytics.contracts._shape import SHAPE, Amount, Day, Finite, Sha256, Text, _Document, broken_rule
 
 
 def _rounding(size: float) -> float:
@@ -106,41 +77,41 @@ def problems_of_a_bank(amounts: Mapping[str, float], *, tolerance: float) -> lis
 class SnapshotSource(BaseModel):
     """Where the balance sheets came from, so that the same bytes can be found again."""
 
-    model_config = _SHAPE
+    model_config = SHAPE
 
-    name: _Text
-    reference: _Text
-    retrieved_on: _Day
-    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    name: Text
+    reference: Text
+    retrieved_on: Day
+    sha256: Sha256
 
 
 class InstitutionBalance(BaseModel):
     """The balance sheet of one institution, in the unit of its document. Only `equity` can be negative."""
 
-    model_config = _SHAPE
+    model_config = SHAPE
 
-    institution_id: _Text
-    institution_group: _Text
-    external_assets: _Amount
-    interbank_assets_total: _Amount
-    external_deposits: _Amount
-    other_liabilities: _Amount
-    interbank_liabilities_total: _Amount
-    equity: _Finite
-    liquid_assets: _Amount
-    sovereign_securities: _Amount
-    central_bank_securities: _Amount
-    private_credit: _Amount
-    public_sector_loans: _Amount
-    central_bank_reserves: _Amount
-    foreign_currency_liquid_assets: _Amount
-    foreign_currency_central_bank_reserves: _Amount
-    foreign_currency_deposits: _Amount
-    sovereign_securities_at_cost: _Amount
-    central_bank_puts: _Amount
+    institution_id: Text
+    institution_group: Text
+    external_assets: Amount
+    interbank_assets_total: Amount
+    external_deposits: Amount
+    other_liabilities: Amount
+    interbank_liabilities_total: Amount
+    equity: Finite
+    liquid_assets: Amount
+    sovereign_securities: Amount
+    central_bank_securities: Amount
+    private_credit: Amount
+    public_sector_loans: Amount
+    central_bank_reserves: Amount
+    foreign_currency_liquid_assets: Amount
+    foreign_currency_central_bank_reserves: Amount
+    foreign_currency_deposits: Amount
+    sovereign_securities_at_cost: Amount
+    central_bank_puts: Amount
 
 
-class InstitutionMarginSnapshot(BaseModel):
+class InstitutionMarginSnapshot(_Document):
     """The balance sheets of every institution of a system at `period_date`, the last day of a month.
 
     A document that breaks a rule of the contract is not built. The error has one line for each problem, and each line
@@ -150,13 +121,11 @@ class InstitutionMarginSnapshot(BaseModel):
     To change something, build another one: `model_copy` does not check what it is given.
     """
 
-    model_config = _SHAPE
-
     schema_version: Literal["1.1"]
-    period_date: _Day
+    period_date: Day
     currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
     amount_unit: Annotated[int, Field(ge=1)]
-    identity_tolerance: _Amount
+    identity_tolerance: Amount
     source: SnapshotSource
     # A tuple: a list could still be changed inside a frozen type.
     institutions: Annotated[tuple[InstitutionBalance, ...], Field(min_length=2)]
@@ -171,7 +140,7 @@ class InstitutionMarginSnapshot(BaseModel):
     @model_validator(mode="after")
     def _follows_the_rules(self) -> Self:
         if problems := list(self._problems()):
-            raise PydanticCustomError("contract_rule", "{problems}", {"problems": "\n".join(problems)})
+            raise broken_rule(problems)
         return self
 
     def _problems(self) -> Iterator[str]:
@@ -181,12 +150,3 @@ class InstitutionMarginSnapshot(BaseModel):
         for bank in self.institutions:
             for code, what in problems_of_a_bank(dict(bank), tolerance=self.identity_tolerance):
                 yield f"{code} {bank.institution_id} on {self.period_date}: {what}"
-
-    @classmethod
-    def from_json(cls, data: bytes) -> Self:
-        """Reads one document. A `pydantic.ValidationError` says every field that is wrong."""
-        return cls.model_validate_json(data)
-
-    def to_json(self) -> bytes:
-        """Writes the document in UTF-8, as the engine reads it."""
-        return self.model_dump_json().encode()
