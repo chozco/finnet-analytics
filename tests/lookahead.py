@@ -19,6 +19,7 @@ from datetime import date, timedelta
 from typing import Any
 
 import polars as pl
+from finnet_core import FinnetError
 from pydantic import BaseModel
 
 from finnet_analytics.connectors.bcra import AbsentInstitution, MonthReport
@@ -121,9 +122,9 @@ def _fields(kind: type) -> list[str]:
 def _outcome(function: Callable[..., object], panel: object, cutoff_date: date) -> object:
     try:
         return _exactly(function(panel, cutoff_date))
-    except ValueError as error:
+    except (ValueError, FinnetError) as error:
         # An error is an output too: the future cannot cause one, nor change what it says.
-        return type(error), str(error)
+        return type(error), str(error), getattr(error, "__notes__", [])
 
 
 def assert_ignores_the_future(
@@ -288,11 +289,11 @@ def _methods_of(kind: type, name: str) -> Iterator[tuple[str, Callable[..., obje
                 yield f"{name}.{member}", value, not is_interface
 
 
-MAKERS = ("typing", "dataclasses", "pydantic")
+MAKERS = ("typing", "dataclasses", "enum", "pydantic")
 
 
 def _is_written_operator(member: str, value: object) -> bool:
-    """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass, a model or an interface are not."""
+    """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass, a model, an enum or an interface are not."""
     code = getattr(inspect.unwrap(value), "__code__", None)
     is_operator = member.startswith("__") and member.endswith("__")
     is_made = code is None or code.co_filename == "<string>" or value.__module__.partition(".")[0] in MAKERS

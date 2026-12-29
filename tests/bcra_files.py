@@ -113,7 +113,8 @@ def draw_source(seed: int) -> tuple[Source, date, str]:
         balances = [row for row in balances if row[1] != MONTHS[last]]
     rng.shuffle(balances)
     editions = {
-        month: [(f"0000{bank}", rng.choice(WORDS)) for bank in banks]
+        # The first one is always public, so that a scenario may hit that group.
+        month: [(f"0000{bank}", rng.choice(WORDS) if bank else PUBLIC) for bank in banks]
         # `00001` disappears from the editions, or `00004` does as soon as it stops reporting.
         for month, banks in {
             "201012": range(5),

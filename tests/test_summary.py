@@ -47,6 +47,9 @@ def test_ac_001_the_example_comes_back_equal():
 def test_ac_002_what_the_schema_rejects_the_type_rejects():
     rejected = 0
     for path, change, other in alterations(EXAMPLE):
+        # What is inside the run is in `test_spec.py`.
+        if path[0] == "spec" and len(path) > 1:
+            continue
         problems = problems_of(other)
         if not VALIDATOR.is_valid(other):
             rejected += 1
@@ -56,7 +59,7 @@ def test_ac_002_what_the_schema_rejects_the_type_rejects():
             # With a wrong group, pydantic also says that there are too few.
             assert problems == set() or "contract_rule" in problems, (path, change)
             assert problems <= {"contract_rule", "too_short"}, (path, change)
-    assert rejected >= 1500
+    assert rejected >= 1000
 
 
 def altered(path, value):
