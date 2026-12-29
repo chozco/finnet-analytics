@@ -1,6 +1,6 @@
 # `finnet-analytics`
 
-Regulatory balance sheets for `finnet-core`, cut at a date so that no result looks ahead. It is being built: today it has the temporal cutoff, the balance sheets of the BCRA from 1998 to 2026 and a connector with made-up ones. The runs and their summaries come next.
+Regulatory balance sheets for `finnet-core`, cut at a date so that no result looks ahead. It takes balance sheets, of the central bank of Argentina from 1998 to 2026 or made up from a seed, runs a scenario over them at every size, and says from which size the system breaks and from which one the network matters. Nothing is published yet.
 
 ## Get the balance sheets of a month
 
@@ -17,6 +17,82 @@ snapshot.to_json()  # what the engine reads
 ```
 
 The first date is the month, and the second one the cutoff: nothing after it is used.
+
+## Find the shock that breaks a system
+
+This is [`examples/frontier.py`](examples/frontier.py). It needs no files:
+
+```python
+from datetime import date
+
+from finnet_analytics.connectors import SyntheticConnector
+from finnet_analytics.contracts import Everyone, PrivateCreditLoss
+from finnet_analytics.runners import Scenario, Settings, run_curve
+from finnet_analytics.summaries import Measure, curve_table, frontier
+
+month = date(2024, 3, 31)
+credit = Scenario(
+    name="loss of private credit",
+    growing=(PrivateCreditLoss(target=Everyone(), fraction=1.0),),  # as it is at size 1
+    exercise_central_bank_puts=None,
+)
+settings = Settings(
+    seed=42,
+    ensemble_size=200,
+    target_density=0.1,
+    other_liabilities_rank="pari_passu",
+    tolerance=1e-9,
+    max_iterations=10_000,
+)
+curve = run_curve(
+    SyntheticConnector(seed=7, institutions=20),
+    credit,
+    month,
+    month,  # the cutoff: nothing after it is used
+    sizes=[size / 100 for size in range(1, 101)],
+    price_impacts=(),
+    settings=settings,
+)
+
+for question, measure, at_least in [
+    ("the first default", Measure.DEFAULTS, 1),
+    ("half of the equity", Measure.TOTAL_LOSS, 0.5),
+    ("the network adds a default", Measure.DEFAULTS_ADDED_BY_NETWORK, 1),
+]:
+    (found,) = frontier(curve, month, measure=measure, at_least=at_least, line="sparse", group=None)
+    ends = f"{found.p97_5.size} to {found.p02_5.size}"
+    print(f"{question}: {found.median.size} ({ends}), and goes back: {found.median.falls_back}")
+
+print(curve_table(curve, month).height, "figures in the table")
+```
+
+```text
+the first default: 0.2 (0.2 to 0.2), and goes back: False
+half of the equity: 0.16 (0.16 to 0.16), and goes back: False
+the network adds a default: 0.38 (0.38 to 0.38), and goes back: True
+9700 figures in the table
+```
+
+**A scenario** has shocks that grow, written as they are at size 1, and shocks that are fixed. A haircut of 1 and a withdrawal of 0.5 are 30 % and 15 % at size 0.3. The shocks are the six of `finnet_analytics.contracts`.
+
+**Each size runs in three lines:**
+
+| Line | What it is |
+|---|---|
+| `sparse` | the networks of the ensemble. Who lends to whom is not known, so there are many |
+| `dense` | the only network where everybody lends to everybody |
+| `no_network` | the same banks, where the interbank loans are with somebody outside who always pays |
+
+**The frontier** is the first size of the grid that reaches a threshold, for the median and for the two ends of the band, and whether a larger size is below it again. There is no search by halves: what the network adds goes up and down with the shock, because with a very large one the banks fall by themselves.
+
+**What to know before publishing one:**
+
+- **The defaults added by the network may be negative.** A bank that already did not pay before the shock, because somebody did not pay it, does not count as a default in the network. Without network it is paid, and it may fall with the shock.
+- **With a cut of interbank funding there is no total loss.** What is sold changes from network to network, and the median of a sum is not the sum of the medians. Asking for it is a `NotAvailableError`, and each channel can be read alone. There is no line without network either: there would be nothing to cut. The same happens to that line with a loss of external assets.
+- **A scenario that may force a sale needs two price impacts or more**, and there is a frontier for each one. Nobody measured how much the price of Argentine public debt falls when banks sell, and the result depends on it.
+- **The band is over the networks.** It is not a confidence interval, and it says nothing about the data nor about the price.
+
+`run(snapshot, spec, cutoff_date)` runs a single `StressSpec`, as it is written.
 
 ## The BCRA
 
@@ -94,14 +170,17 @@ Each folder uses only those before it.
 
 | Folder | What it has |
 |---|---|
-| `contracts` | `InstitutionMarginSnapshot` 1.1, the balance sheets that the engine reads, with the rules that they follow |
+| `contracts` | the three documents of the engine, 1.1: `InstitutionMarginSnapshot`, `StressSpec` and `EnsembleContagionSummary` |
 | `cutoff` | the functions above |
 | `connectors` | `RegulatoryConnector`, the interface of every source, with `BcraConnector` and `SyntheticConnector` |
-| `runners`, `summaries` | nothing yet |
+| `runners` | `run`, one stress test, and `run_curve`, a scenario at every size |
+| `summaries` | `frontier` and `curve_table`, what a curve answers |
 
 ## Work on it
 
 It needs [`uv`](https://docs.astral.sh/uv/), which brings Python 3.12 and the versions of `uv.lock`.
+
+**Until `finnet-core` is published, it also needs [Rust](https://rustup.rs) and access to its repository:** `uv` builds the engine from the commit of `pyproject.toml`. Without access, `uv sync` ends with an error of git.
 
 ```powershell
 uv sync --locked
