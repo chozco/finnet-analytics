@@ -11,9 +11,14 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 authors = [{ name = "Lucas Fernandez" }]
 dependencies = [
+    "finnet-core>=0.1.0,<0.2.0",
     "polars>=2,<3",
     "pydantic>=2.7,<3",
 ]
+
+# Until the engine is published, uv builds it from this commit. These lines go in plan 010, and the range stays.
+[tool.uv.sources]
+finnet-core = { git = "https://github.com/chozco/finnet-core", rev = "8dee631f0379e1beab548942dad7219613ccb69a" }
 
 [dependency-groups]
 dev = [

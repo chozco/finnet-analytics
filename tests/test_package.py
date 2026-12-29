@@ -1,9 +1,11 @@
 """The package seen from outside: its folders, which one uses which, and its version."""
 
 import ast
+import sys
 import tomllib
 from pathlib import Path
 
+import finnet_core
 import pytest
 
 import finnet_analytics
@@ -76,3 +78,40 @@ def test_ac_017_the_version_is_the_same_everywhere():
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8").splitlines()
     assert [line for line in citation if line.startswith("version:")] == [f'version: "{version}"']
+
+
+# Plan 009: the engine
+
+
+def imports_of(source: str) -> set[str]:
+    """The packages that a file imports, by their first name."""
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found |= {alias.name.partition(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            found.add(node.module.partition(".")[0])
+    return found
+
+
+def test_ac_027_the_range_of_the_engine():
+    manifest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "finnet-core>=0.1.0,<0.2.0" in manifest["project"]["dependencies"]
+    source = manifest["tool"]["uv"]["sources"]["finnet-core"]
+    assert len(source["rev"]) == 40
+    (locked,) = (
+        package
+        for package in tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+        if package["name"] == "finnet-core"
+    )
+    assert locked["version"] == "0.1.0"
+    assert locked["source"]["git"].endswith(f"#{source['rev']}")
+
+
+def test_ac_027_the_engine_is_the_one_of_this_environment():
+    assert Path(finnet_core.__file__).is_relative_to(sys.prefix)
+
+
+def test_ac_028_only_one_module_imports_the_engine():
+    found = [path for path in PACKAGE.rglob("*.py") if "finnet_core" in imports_of(path.read_text(encoding="utf-8"))]
+    assert [path.relative_to(PACKAGE).as_posix() for path in found] == ["runners/engine.py"]

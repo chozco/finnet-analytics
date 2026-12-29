@@ -145,6 +145,7 @@ name = "finnet-analytics"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "finnet-core" },
     { name = "polars" },
     { name = "pydantic" },
 ]
@@ -158,6 +159,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "finnet-core", git = "https://github.com/chozco/finnet-core?rev=8dee631f0379e1beab548942dad7219613ccb69a" },
     { name = "polars", specifier = ">=2,<3" },
     { name = "pydantic", specifier = ">=2.7,<3" },
 ]
@@ -168,6 +170,11 @@ dev = [
     { name = "pytest", specifier = ">=9,<10" },
     { name = "pytest-cov", specifier = ">=7,<8" },
 ]
+
+[[package]]
+name = "finnet-core"
+version = "0.1.0"
+source = { git = "https://github.com/chozco/finnet-core?rev=8dee631f0379e1beab548942dad7219613ccb69a#8dee631f0379e1beab548942dad7219613ccb69a" }
 
 [[package]]
 name = "iniconfig"

@@ -27,12 +27,26 @@ from lookahead import (
     read,
 )
 from pydantic import BaseModel
+from systems import SETTINGS, TWO_IMPACTS, WITHDRAWAL
 
 import finnet_analytics
 from finnet_analytics import NoDataError, filter_up_to_cutoff, require_period, window_up_to_cutoff
 from finnet_analytics.connectors import BcraConnector, MonthRejectedError, SyntheticConnector
 from finnet_analytics.connectors.bcra import AbsentInstitution, BcraMonth
-from finnet_analytics.contracts import InstitutionBalance, InstitutionMarginSnapshot
+from finnet_analytics.connectors.bcra.groups import _WORDS as WORDS
+from finnet_analytics.contracts import (
+    EnsembleContagionSummary,
+    Everyone,
+    GroupSummary,
+    InstitutionBalance,
+    InstitutionMarginSnapshot,
+    OneGroup,
+    PrivateCreditLoss,
+    Sparse,
+    StressSpec,
+)
+from finnet_analytics.runners import Curve, Scenario, run, run_curve
+from finnet_analytics.summaries import Frontier, Measure, curve_table, frontier
 
 DRAWS = range(300)
 
@@ -52,11 +66,32 @@ def a_made_up_month(_, cutoff_date):
     return connector.load_snapshot(last_month_closed(cutoff_date), cutoff_date)
 
 
+def a_run_of_a_made_up_month(_, cutoff_date):
+    snapshot = a_made_up_month(_, cutoff_date)
+    return run(snapshot, A_LOSS.model_copy(update={"snapshot_date": snapshot.period_date}), cutoff_date)
+
+
+A_LOSS = StressSpec(
+    schema_version="1.1",
+    snapshot_date=date(2018, 1, 31),
+    seed=1,
+    ensemble_size=10,
+    network=Sparse(target_density=0.1),
+    other_liabilities_rank="pari_passu",
+    shocks=(PrivateCreditLoss(target=Everyone(), fraction=0.2),),
+    price_impact=None,
+    exercise_central_bank_puts=None,
+    tolerance=1e-9,
+    max_iterations=1000,
+)
+
+
 # Every function that takes or returns a panel or balance sheets, or asks for a month.
 # A plan that adds one adds its case.
 CASES = {
     "finnet_analytics.connectors.synthetic.SyntheticConnector.load_snapshot": a_made_up_month,
     "finnet_analytics.cutoff.guard.filter_up_to_cutoff": filter_up_to_cutoff,
+    "finnet_analytics.runners.engine.run": a_run_of_a_made_up_month,
     "finnet_analytics.cutoff.guard.require_period": the_first_month_can_be_asked_for,
     "finnet_analytics.cutoff.guard.window_up_to_cutoff": functools.partial(window_up_to_cutoff, months=2),
 }
@@ -98,7 +133,44 @@ def bcra_saved(connector, cutoff_date, *, folder):
     return written
 
 
+# With so few banks every group is published inside "Otros". A shock on one of them shows in which group each bank is.
+A_RUN_AND_A_LOSS = Scenario(
+    name="a run, and a loss of the public banks",
+    growing=WITHDRAWAL.growing,
+    fixed=(PrivateCreditLoss(target=OneGroup(institution_group="Públicos"), fraction=0.1),),
+    exercise_central_bank_puts=True,
+)
+
+
+def bcra_curve(connector, cutoff_date, *, sizes=(0.2, 0.9)):
+    """A curve of two sizes, two frontiers and its table: all that `runners` and `summaries` give."""
+    curve = run_curve(
+        connector,
+        A_RUN_AND_A_LOSS,
+        last_month_closed(cutoff_date),
+        cutoff_date,
+        sizes=sizes,
+        price_impacts=TWO_IMPACTS,
+        settings=SETTINGS,
+    )
+    frontiers = [
+        frontier(curve, cutoff_date, measure=measure, at_least=at_least, line="sparse", group=None)
+        for measure, at_least in [(Measure.TOTAL_LOSS, 0.3), (Measure.SHORT_OF_CASH, 1)]
+    ]
+    # The fingerprint of the balance sheets includes the one of the source.
+    summaries = [
+        summary.model_dump(exclude={"snapshot": {"sha256"}})
+        for point in curve.points
+        for summary in (point.sparse, point.dense, point.no_network)
+    ]
+    asked = (curve.period_date, curve.scenario, curve.settings, curve.sizes, curve.price_impacts, curve.flags)
+    return asked, summaries, frontiers, curve_table(curve, cutoff_date)
+
+
 CASES_WITH_FILES = {
+    "finnet_analytics.runners.curve.run_curve": bcra_curve,
+    "finnet_analytics.summaries.frontier.frontier": bcra_curve,
+    "finnet_analytics.summaries.table.curve_table": bcra_curve,
     "finnet_analytics.connectors.bcra.connector.BcraConnector.load_month": bcra_months,
     "finnet_analytics.connectors.bcra.connector.BcraConnector.load_snapshot": bcra_snapshots,
     "finnet_analytics.connectors.bcra.connector.BcraConnector.save_month": bcra_saved,
@@ -521,7 +593,7 @@ def two_connectors(folder, seed, kind=BcraConnector):
 
 # In four parts, so that a failure is found sooner and says where.
 @pytest.mark.parametrize("part", range(4))
-def test_ac_022_the_future_does_not_change_a_month(tmp_path, part):
+def test_ac_022_ac_024_the_future_does_not_change_a_month_nor_its_curve(tmp_path, part):
     outcomes = Counter()
     absent = 0
     saved = functools.partial(bcra_saved, folder=tmp_path / "saved")
@@ -531,10 +603,11 @@ def test_ac_022_the_future_does_not_change_a_month(tmp_path, part):
         opened = list(pool.map(functools.partial(two_connectors, tmp_path), seeds))
     for seed, (connector, altered, cutoff) in zip(seeds, opened, strict=True):
         # An error is compared too, with all that it says.
-        for function in (bcra_months, bcra_months_before, bcra_snapshots, saved):
+        for function in (bcra_months, bcra_months_before, bcra_snapshots, saved, bcra_curve):
             assert_ignores_the_future(function, connector, altered, cutoff, seed)
         try:
             absent += len(connector.load_month(last_month_closed(cutoff), cutoff).report.absent)
+            bcra_curve(connector, cutoff)  # it gives something: two equal errors would prove nothing
             outcomes["comes out"] += 1
         except MonthRejectedError as error:
             outcomes.update({reason.partition(" ")[0].rstrip(":") for reason in error.reasons})
@@ -653,3 +726,68 @@ def test_ac_023_a_leak_of_a_connector_is_caught(tmp_path, leak, kind):
     # It is seen only in the months that end as they have to. Five draws are enough, and it stops there.
     seeds = (seed for seed in DRAWS if draw_source(seed)[2] == kind)
     assert len(list(itertools.islice(filter(differs, seeds), 5))) == 5
+
+
+# Plan 009: a curve, over the same sources
+
+
+def of_the_next_month(connector, cutoff_date):
+    """It asks for the month after, with the cutoff that it needs."""
+    after = last_month_closed(last_month_closed(cutoff_date) + timedelta(days=32))
+    return bcra_curve(connector, after)
+
+
+def with_the_last_groups(connector, cutoff_date):
+    """It puts each bank in the last group that the source has for it."""
+    last = connector._editions.sort("period_date").group_by("institution_id", maintain_order=True).last()
+    groups = {bank: WORDS.get(words.lower(), "?") for bank, words in last.select("institution_id", "description").rows()}
+
+    class Regrouped:
+        def load_snapshot(self, period_date, cutoff_date):
+            snapshot = connector.load_snapshot(period_date, cutoff_date)
+            banks = tuple(
+                InstitutionBalance(**dict(bank) | {"institution_group": groups[bank.institution_id]})
+                for bank in snapshot.institutions
+            )
+            return InstitutionMarginSnapshot(**dict(snapshot) | {"institutions": banks})
+
+    return bcra_curve(Regrouped(), cutoff_date)
+
+
+def with_as_many_sizes_as_months(connector, cutoff_date):
+    """Its grid is as fine as the source is long."""
+    return bcra_curve(connector, cutoff_date, sizes=(1 / len(connector._months), 0.9))
+
+
+@pytest.mark.parametrize("leak", [of_the_next_month, with_the_last_groups, with_as_many_sizes_as_months])
+def test_ac_025_a_leak_of_a_runner_is_caught(tmp_path, leak):
+    def differs(seed):
+        connector, altered, cutoff = two_connectors(tmp_path, seed)
+        try:
+            assert_ignores_the_future(leak, connector, altered, cutoff, seed)
+        except AssertionError:
+            return True
+        return False
+
+    seeds = (seed for seed in DRAWS if draw_source(seed)[2] == "comes out")
+    assert len(list(itertools.islice(filter(differs, seeds), 5))) == 5
+
+
+def test_ac_026_what_gives_a_curve_or_a_frontier_needs_a_cutoff():
+    def a_curve(name: str) -> Curve: ...
+    def frontiers(name: str) -> tuple[Frontier, ...]: ...
+    def a_summary(name: str) -> EnsembleContagionSummary: ...
+    def of_a_group(group: GroupSummary) -> float: ...
+
+    module = a_module(a_curve=a_curve, frontiers=frontiers, a_summary=a_summary, of_a_group=of_a_group)
+    assert [rule for rule in broken_rules([module], []) if "without cutoff_date" in rule] == [
+        f"made_up.{name}: without cutoff_date" for name in ("a_curve", "frontiers", "a_summary", "of_a_group")
+    ]
+
+
+def test_ac_026_the_runners_and_the_summaries_have_their_cases():
+    # `test_ac_010_every_public_function_follows_the_rule` reads the package. This says what it has to have found.
+    names = {name for cases in (CASES, CASES_WITH_FILES) for name in cases}
+    assert {name.rpartition(".")[2] for name in names if ".runners." in name or ".summaries." in name} == {
+        "run", "run_curve", "frontier", "curve_table",
+    }  # fmt: skip

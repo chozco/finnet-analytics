@@ -19,10 +19,20 @@ from datetime import date, timedelta
 from typing import Any
 
 import polars as pl
+from finnet_core import FinnetError
 from pydantic import BaseModel
 
 from finnet_analytics.connectors.bcra import AbsentInstitution, MonthReport
-from finnet_analytics.contracts import InstitutionBalance, InstitutionMarginSnapshot, SnapshotSource
+from finnet_analytics.contracts import (
+    EnsembleContagionSummary,
+    GroupSummary,
+    InstitutionBalance,
+    InstitutionMarginSnapshot,
+    SnapshotSource,
+    StressSpec,
+)
+from finnet_analytics.runners import Curve, CurvePoint
+from finnet_analytics.summaries import Frontier
 
 # The made-up panel
 
@@ -115,9 +125,9 @@ def _fields(kind: type) -> list[str]:
 def _outcome(function: Callable[..., object], panel: object, cutoff_date: date) -> object:
     try:
         return _exactly(function(panel, cutoff_date))
-    except ValueError as error:
+    except (ValueError, FinnetError) as error:
         # An error is an output too: the future cannot cause one, nor change what it says.
-        return type(error), str(error)
+        return type(error), str(error), getattr(error, "__notes__", [])
 
 
 def assert_ignores_the_future(
@@ -137,7 +147,10 @@ def assert_ignores_the_future(
 PANELS = (pl.DataFrame, pl.LazyFrame, pl.Series, InstitutionMarginSnapshot, InstitutionBalance)
 # What a connector says of a month comes from a panel too.
 PANELS += (AbsentInstitution, MonthReport)
-CONTRACT = (InstitutionMarginSnapshot, InstitutionBalance, SnapshotSource)
+# And so does what the engine and a curve answer.
+PANELS += (EnsembleContagionSummary, GroupSummary, Curve, CurvePoint, Frontier)
+# They only read and write a document: nothing is computed in them.
+CONTRACT = (InstitutionMarginSnapshot, InstitutionBalance, SnapshotSource, StressSpec, EnsembleContagionSummary)
 
 
 def _parts(hint: object, seen: tuple[object, ...] = ()) -> Iterator[object]:
@@ -235,7 +248,7 @@ def modules_of(package: types.ModuleType) -> Iterator[types.ModuleType]:
 def functions_of(module: types.ModuleType) -> Iterator[tuple[str, Callable[..., object], bool]]:
     """The public functions and methods of a module, and whether each one has code to run.
 
-    What an interface declares has none. The three types of the contract are left out, and so is what the module only
+    What an interface declares has none. The types of the three contracts are left out, and so is what the module only
     imports: it is read where it was written.
     """
     for name, thing in vars(module).items():
@@ -281,11 +294,11 @@ def _methods_of(kind: type, name: str) -> Iterator[tuple[str, Callable[..., obje
                 yield f"{name}.{member}", value, not is_interface
 
 
-MAKERS = ("typing", "dataclasses", "pydantic")
+MAKERS = ("typing", "dataclasses", "enum", "pydantic")
 
 
 def _is_written_operator(member: str, value: object) -> bool:
-    """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass, a model or an interface are not."""
+    """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass, a model, an enum or an interface are not."""
     code = getattr(inspect.unwrap(value), "__code__", None)
     is_operator = member.startswith("__") and member.endswith("__")
     is_made = code is None or code.co_filename == "<string>" or value.__module__.partition(".")[0] in MAKERS
