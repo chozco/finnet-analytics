@@ -13,7 +13,7 @@ from finnet_analytics.connectors import SyntheticConnector
 from finnet_analytics.contracts import ExternalAssetAmountLoss, OneInstitution, PrivateCreditLoss
 from finnet_analytics.runners import Scenario, run_curve
 from finnet_analytics.summaries import Crossing, Measure, NotAvailableError, curve_table, frontier
-from finnet_analytics.summaries.measures import _ends
+from finnet_analytics.summaries.measures import _ends, _whole
 
 SIZES = [0.05, 0.10, 0.12, 0.13, 0.15, 0.16]
 
@@ -286,24 +286,29 @@ def test_ec_003_one_size_never_goes_back():
 
 
 def wide(point, **bands):
-    """The same point with a band that has width in the places that are said, for the system and for its first group."""
+    """The same point with a band that has width in the places that are said. Its first group has half of each one."""
     summary = point.sparse
     fire, debt, defaults = (bands[name] for name in ("fire", "debt", "defaults"))
     ratio, count = type(summary.contagion.debtrank_ratio), type(summary.contagion.defaults)
-    three = {
-        "fire_sale_loss_ratio": ratio(p02_5=fire[0], median=fire[1], p97_5=fire[2]),
-        "debtrank_ratio": ratio(p02_5=debt[0], median=debt[1], p97_5=debt[2]),
-        "defaults": count(p02_5=defaults[0], median=defaults[1], p97_5=defaults[2]),
-    }
+
+    def three(share):
+        ends = [[end * share for end in band] for band in (fire, debt, defaults)]
+        kinds = {"fire_sale_loss_ratio": ratio, "debtrank_ratio": ratio, "defaults": count}
+        return {
+            name: kind(p02_5=low, median=middle, p97_5=high)
+            for (name, kind), (low, middle, high) in zip(kinds.items(), ends, strict=True)
+        }
+
+    system, half = three(1), three(0.5)
     first, *rest = summary.groups
     sparse = summary.model_copy(
         update={
-            "liquidity": summary.liquidity.model_copy(update={"fire_sale_loss_ratio": three["fire_sale_loss_ratio"]}),
+            "liquidity": summary.liquidity.model_copy(update={"fire_sale_loss_ratio": system["fire_sale_loss_ratio"]}),
             "contagion": summary.contagion.model_copy(
-                update={name: three[name] for name in ("debtrank_ratio", "defaults")}
+                update={name: system[name] for name in ("debtrank_ratio", "defaults")}
             ),
             "direct": summary.direct.model_copy(update={"initial_loss_ratio": 0.125}),
-            "groups": (first.model_copy(update=three | {"initial_loss_ratio": 0.125}), *rest),
+            "groups": (first.model_copy(update=half | {"initial_loss_ratio": 0.0625}), *rest),
         }
     )
     return replace(point, sparse=sparse)
@@ -317,13 +322,15 @@ def test_ac_015_ac_020_the_three_ends_of_each_measure(by_group):
     curve = replace(curve, points=tuple(wide(point, **bands) for point in curve.points))
     group = curve.points[0].sparse.groups[0].institution_group if by_group else None
     without = curve.points[0].no_network.contagion.defaults.median
+    share = 0.5 if by_group else 1
+    defaults = tuple(end * share for end in bands["defaults"])
     expected = {
-        Measure.INITIAL_LOSS: (0.125, 0.125, 0.125),
-        Measure.FIRE_SALE_LOSS: bands["fire"],
-        Measure.NETWORK_LOSS: bands["debt"],
-        Measure.TOTAL_LOSS: (0.4375, 0.59375, 0.671875),
-        Measure.DEFAULTS: bands["defaults"],
-        Measure.DEFAULTS_ADDED_BY_NETWORK: tuple(end - without for end in bands["defaults"]),
+        Measure.INITIAL_LOSS: (0.125 * share,) * 3,
+        Measure.FIRE_SALE_LOSS: tuple(end * share for end in bands["fire"]),
+        Measure.NETWORK_LOSS: tuple(end * share for end in bands["debt"]),
+        Measure.TOTAL_LOSS: tuple(end * share for end in (0.4375, 0.59375, 0.671875)),
+        Measure.DEFAULTS: defaults,
+        Measure.DEFAULTS_ADDED_BY_NETWORK: tuple(end - without for end in defaults),
     }
     table = curve_table(curve, OCTOBER)
     rows = {
@@ -361,8 +368,9 @@ def test_ac_017_all_the_equity_is_exactly_one(seed, institutions, step):
         assert exactly.falls_back is False
     totals = [end for point in curve.points for end in _ends(point, Measure.TOTAL_LOSS, "sparse", None)]
     assert max(totals) == 1.0
-    # What is really less than 1 stays as it is.
+    # What is really less than 1 stays as it is, also next to it.
     assert _ends(curve.points[0], Measure.TOTAL_LOSS, "sparse", None)[1] < 1
+    assert [_whole(total) for total in (0.999, 1 - 1e-12, 1 - 2**-53, 1.0, 1 + 2**-52)] == [0.999, 1 - 1e-12, 1, 1, 1]
 
 
 def test_ac_015_the_measure_and_the_line_may_be_written():
