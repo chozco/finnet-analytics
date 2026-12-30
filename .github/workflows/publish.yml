@@ -38,13 +38,17 @@ jobs:
             echo "::error::Tag v$TAG_VERSION does not match pyproject.toml ($PY_VERSION) or CITATION.cff ($CFF_VERSION)"
             exit 1
           fi
-      - name: Coverage and example verification
-        run: |
-          uv sync --locked
-          uv run --locked pytest --cov --cov-branch
-          uv run --locked python examples/frontier.py
       - name: Build wheel and sdist
         run: uv build --out-dir dist
+      - name: Install the wheel with the versions of uv.lock
+        # Only packages that are already built: nothing of another project runs while it is installed.
+        run: |
+          uv sync --locked --no-install-project --no-build
+          uv pip install --no-deps --only-binary :all: dist/*.whl
+      - name: Tests, coverage and example
+        run: |
+          uv run --no-sync pytest --cov --cov-branch
+          uv run --no-sync python examples/frontier.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist

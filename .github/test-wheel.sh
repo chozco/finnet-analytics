@@ -8,9 +8,9 @@ for version in 3.12 3.13 3.14 3.15; do
   rm -rf .venv-test
   uv venv .venv-test --python "$version"
   python=".venv-test/bin/python"
-  [ -x "$python" ] || python=".venv-test/Scripts/python.exe"
-  uv pip install --python .venv-test --require-hashes --requirement locked.txt
-  uv pip install --python .venv-test --no-deps dist/*.whl
+  [[ -x "$python" ]] || python=".venv-test/Scripts/python.exe"
+  uv pip install --python .venv-test --only-binary :all: --require-hashes --requirement locked.txt
+  uv pip install --python .venv-test --no-deps --only-binary :all: dist/*.whl
   "$python" -m pytest
   "$python" examples/frontier.py
 done
