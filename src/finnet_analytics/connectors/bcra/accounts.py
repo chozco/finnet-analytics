@@ -1,7 +1,7 @@
 """Which accounts of the BCRA go to each amount of the contract. Only lists: the arithmetic is in `balances.py`.
 
-It is the mapping of the logbook, `knowledge/Connectors/bcra-entidades-financieras.md`, section 7, in its order. A code
-written here is the start of the codes that it takes: 13 takes every loan, and 131442 only one account.
+Each code written here is the prefix of the BCRA chart-of-accounts entries that it takes: 13 takes every loan, and
+131442 only one account.
 """
 
 from dataclasses import dataclass

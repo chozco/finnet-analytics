@@ -1,7 +1,7 @@
 """`InstitutionMarginSnapshot` 1.1: the balance sheets of a whole system at the end of one month.
 
-The canonical copy is the JSON Schema of the logbook, in `contracts/`, and its text. These types check both: the shape,
-which is the fields, their types and their signs; and the rules between fields, such as the balance identity.
+These types enforce the JSON Schema contract 1.1 of `finnet-core`: the shape (fields, types and signs) and the cross-field
+invariants, such as the balance identity.
 """
 
 import sys

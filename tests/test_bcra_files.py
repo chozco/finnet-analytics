@@ -89,17 +89,17 @@ def test_ac_008_a_row_without_the_column_of_the_group(tmp_path):
         _read_sources(*folders)
 
 
-# The fingerprints of the tables of the logbook, in `knowledge/Connectors/`.
-FROM_THE_LOGBOOK = {
+# Frozen SHA-256 fingerprints of the three packaged BCRA reference tables.
+EXPECTED_TABLES = {
     "bcra-codes.csv": "a0335b214d69cf9f0781292e9e16858afb06f62880588561b712ff5ffa5b2fb2",
     "bcra-exits.csv": "08bab8ccdee8cac9fe7b9942877654e2123d1062ed85846fecff94afdbf47dd5",
     "bcra-files.csv": "8ad6e6e6f981fcc0de263de599c13be297ed70bca61b929b75ca5cfe8601c82b",
 }
 
 
-def test_ac_008_the_tables_are_those_of_the_logbook():
+def test_ac_008_the_tables_have_the_recorded_fingerprints():
     found = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in TABLES.iterdir()}
-    assert found == FROM_THE_LOGBOOK
+    assert found == EXPECTED_TABLES
 
 
 def test_ac_008_the_tables_are_in_the_wheel():

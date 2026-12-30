@@ -1,6 +1,6 @@
 """`EnsembleContagionSummary` 1.1: what the engine answers, for the system and by group. No institution is in it.
 
-The canonical copy is the JSON Schema of the logbook, in `contracts/`, and its text says what each figure is.
+These types enforce the JSON Schema contract 1.1 of `finnet-core` and expose each figure by name.
 """
 
 from typing import Annotated, Literal, Self

@@ -13,7 +13,7 @@ import polars as pl
 from finnet_analytics.connectors.bcra.report import SourceFileError
 from finnet_analytics.contracts import SnapshotSource
 
-# Exact copies of the tables of the logbook, in `knowledge/Connectors/`. They are corrected there.
+# Reference CSV tables shipped inside the package (`bcra-codes.csv`, `bcra-exits.csv`, `bcra-files.csv`).
 TABLES = Path(__file__).parent / "tables"
 
 

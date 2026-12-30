@@ -97,15 +97,14 @@ def imports_of(source: str) -> set[str]:
 def test_ac_027_the_range_of_the_engine():
     manifest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert "finnet-core>=0.1.0,<0.2.0" in manifest["project"]["dependencies"]
-    source = manifest["tool"]["uv"]["sources"]["finnet-core"]
-    assert len(source["rev"]) == 40
+    assert "sources" not in manifest["tool"].get("uv", {})
     (locked,) = (
         package
         for package in tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
         if package["name"] == "finnet-core"
     )
     assert locked["version"] == "0.1.0"
-    assert locked["source"]["git"].endswith(f"#{source['rev']}")
+    assert locked["source"] == {"registry": "https://pypi.org/simple"}
 
 
 def test_ac_027_the_engine_is_the_one_of_this_environment():
@@ -115,3 +114,28 @@ def test_ac_027_the_engine_is_the_one_of_this_environment():
 def test_ac_028_only_one_module_imports_the_engine():
     found = [path for path in PACKAGE.rglob("*.py") if "finnet_core" in imports_of(path.read_text(encoding="utf-8"))]
     assert [path.relative_to(PACKAGE).as_posix() for path in found] == ["runners/engine.py"]
+
+
+# Plan 011: PyPI metadata, py.typed, and public hygiene
+
+
+def test_plan_011_ac_003_py_typed_and_registry_metadata():
+    assert (PACKAGE / "py.typed").is_file()
+    manifest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert manifest["tool"]["setuptools"]["package-data"]["finnet_analytics"] == ["py.typed"]
+    urls = manifest["project"]["urls"]
+    assert urls["Repository"] == "https://github.com/chozco/finnet-analytics"
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for broken_on_pypi in ("(LICENSE)", "(NOTICE)", "(CITATION.cff)", "(examples/frontier.py)"):
+        assert broken_on_pypi not in readme
+
+
+def test_plan_011_ac_003_no_private_logbook_mentions_remain():
+    checked = [ROOT / "pyproject.toml", ROOT / "CITATION.cff", ROOT / "README.md"]
+    checked += list((ROOT / "src").rglob("*.py"))
+    checked += [path for path in (ROOT / "tests").rglob("*.py") if path.name != "test_package.py"]
+    for path in checked:
+        text = path.read_text(encoding="utf-8").lower()
+        assert "logbook" not in text, path
+        assert "bitácora" not in text, path
+        assert "bitacora" not in text, path
