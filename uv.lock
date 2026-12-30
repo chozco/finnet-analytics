@@ -142,7 +142,7 @@ wheels = [
 
 [[package]]
 name = "finnet-analytics"
-version = "0.1.0"
+version = "0.1.0rc1"
 source = { editable = "." }
 dependencies = [
     { name = "finnet-core" },
@@ -159,7 +159,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "finnet-core", git = "https://github.com/chozco/finnet-core?rev=8dee631f0379e1beab548942dad7219613ccb69a" },
+    { name = "finnet-core", specifier = ">=0.1.0,<0.2.0" },
     { name = "polars", specifier = ">=2,<3" },
     { name = "pydantic", specifier = ">=2.7,<3" },
 ]
@@ -174,7 +174,15 @@ dev = [
 [[package]]
 name = "finnet-core"
 version = "0.1.0"
-source = { git = "https://github.com/chozco/finnet-core?rev=8dee631f0379e1beab548942dad7219613ccb69a#8dee631f0379e1beab548942dad7219613ccb69a" }
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/26/83/97f71e1776c9d18bad8fb6e720aa97e53eb597ed31ee70210efe7e30e8e2/finnet_core-0.1.0.tar.gz", hash = "sha256:f65695d30fee561c0de361cecd64dab18759e3a7dfca11c4a1f892bb10e7f517", size = 163019, upload-time = "2026-12-30T02:45:49.315Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/90/b3/ceca67ecd263838d7ab27fee263a0679c4a72dd0491e02ee641440213b61/finnet_core-0.1.0-cp312-abi3-macosx_10_12_x86_64.whl", hash = "sha256:15f6c3930f34cc2978d50fb0e6d3bf4dc92c6d50cc8e72e40d7fc3412dfbd9b8", size = 507230, upload-time = "2026-12-30T02:45:42.833Z" },
+    { url = "https://files.pythonhosted.org/packages/03/20/2bf53003d9afa1e5ef0d0d98f184f4e50e73b8b3beee9d14890e9532fdb7/finnet_core-0.1.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:f944a9f771e41004ab010d9055a908f5ed3a1e8f9d741939672bf3b2b08b0ede", size = 486722, upload-time = "2026-12-30T02:45:44.294Z" },
+    { url = "https://files.pythonhosted.org/packages/43/7b/9af13e28dd3b1fc121e979b6fd08453f12a9e6fbeaae627d30a059bb6bb1/finnet_core-0.1.0-cp312-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:f4b4dd3e7c3596fdbceee45bcacdfd05a7ba5c8f6ceeec0ec4548c4cee50e389", size = 542577, upload-time = "2026-12-30T02:45:45.505Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/7c/9f64c0e943f38e1b0744e9340ae3898b9da416c0694887157a64aeb455ff/finnet_core-0.1.0-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:4089f1afa8d516b52736a4ab7a0823c1cce39126efbc820384346ee5f6d1d2db", size = 566679, upload-time = "2026-12-30T02:45:46.742Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/5b/d20b5b09340d5df3f0424da0f968954b76de02112a91daa6246c4658e9a1/finnet_core-0.1.0-cp312-abi3-win_amd64.whl", hash = "sha256:e9cbcba6a044ef80f62c675443720bb73b049606fbc04c15ba46fef1ce8d2fb4", size = 392659, upload-time = "2026-12-30T02:45:48.023Z" },
+]
 
 [[package]]
 name = "iniconfig"

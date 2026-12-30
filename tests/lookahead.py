@@ -5,6 +5,7 @@
 """
 
 import dataclasses
+import functools
 import importlib
 import inspect
 import math
@@ -208,6 +209,8 @@ def read(function: Callable[..., object], *, of_a_source: bool = False) -> Readi
     `of_a_source` is for the methods of a connector: they have a whole source in `self`, whatever they take and return.
     """
     try:
+        if isinstance(function, functools.partial):
+            raise TypeError("a partial function does not carry its own type hints")
         parameters = [name for name in inspect.signature(function).parameters if name not in ("self", "cls")]
         hints = typing.get_type_hints(function)
     except (TypeError, NameError, ValueError) as error:
@@ -299,6 +302,8 @@ MAKERS = ("typing", "dataclasses", "enum", "pydantic")
 
 def _is_written_operator(member: str, value: object) -> bool:
     """`__init__`, `__call__`, `__getitem__`... if somebody wrote them. Those of a dataclass, a model, an enum or an interface are not."""
+    if member in ("__annotate_func__", "__annotate__"):
+        return False
     code = getattr(inspect.unwrap(value), "__code__", None)
     is_operator = member.startswith("__") and member.endswith("__")
     is_made = code is None or code.co_filename == "<string>" or value.__module__.partition(".")[0] in MAKERS

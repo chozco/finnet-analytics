@@ -1,6 +1,14 @@
 # `finnet-analytics`
 
-Regulatory balance sheets for `finnet-core`, cut at a date so that no result looks ahead. It takes balance sheets, of the central bank of Argentina from 1998 to 2026 or made up from a seed, runs a scenario over them at every size, and says from which size the system breaks and from which one the network matters. Nothing is published yet.
+Regulatory balance sheets for `finnet-core`, cut at a date so that no result looks ahead. It takes balance sheets, of the central bank of Argentina from 1998 to 2026 or made up from a seed, runs a scenario over them at every size, and says from which size the system breaks and from which one the network matters.
+
+## Installation
+
+```bash
+pip install finnet-analytics
+```
+
+Precompiled `finnet-core` binary wheels are installed automatically on Linux, macOS, and Windows (Python >= 3.12); no Rust compiler is needed.
 
 ## Get the balance sheets of a month
 
@@ -20,7 +28,7 @@ The first date is the month, and the second one the cutoff: nothing after it is 
 
 ## Find the shock that breaks a system
 
-This is [`examples/frontier.py`](examples/frontier.py). It needs no files:
+This is [`examples/frontier.py`](https://github.com/chozco/finnet-analytics/blob/main/examples/frontier.py). It needs no files:
 
 ```python
 from datetime import date
@@ -178,9 +186,7 @@ Each folder uses only those before it.
 
 ## Work on it
 
-It needs [`uv`](https://docs.astral.sh/uv/), which brings Python 3.12 and the versions of `uv.lock`.
-
-**Until `finnet-core` is published, it also needs [Rust](https://rustup.rs) and access to its repository:** `uv` builds the engine from the commit of `pyproject.toml`. Without access, `uv sync` ends with an error of git.
+It needs [`uv`](https://docs.astral.sh/uv/), which brings Python 3.12 and the versions of `uv.lock`:
 
 ```powershell
 uv sync --locked
@@ -191,12 +197,12 @@ It fails below 90 % covered, lines and branches together.
 
 **A new function that takes or returns a panel or balance sheets, or asks for a month,** takes a `cutoff_date`, has its types written, and adds its case to `CASES` in `tests/test_lookahead.py`, or to `CASES_WITH_FILES` if it reads files. That test alters at random everything after the cutoff and asks for the same output. Without the case, the tests fail.
 
-The three tables of `connectors/bcra/tables/` are copies of the ones of the project's logbook, where they are reviewed. They are not corrected here.
+The three reference tables of `connectors/bcra/tables/` carry verified SHA-256 fingerprints and are checked by the test suite.
 
 The tests with the real files run only with `FINNET_DATA_DIR`, and compare with more if `FINNET_PANEL_DIR`, `FINNET_TOTALS` and `FINNET_SPEC` are there. See `tests/test_bcra_panel.py`.
 
 ## License & Citation
 
-Licensed under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE)).
-Redistributions in source or binary form must retain the attribution notices in [`NOTICE`](NOTICE) per Section 4(d) of the License.
-If you use or build upon this software in research, benchmarks, or derivative tools, please cite it using the metadata in [`CITATION.cff`](CITATION.cff).
+Licensed under the **Apache License, Version 2.0** (see [`LICENSE`](https://github.com/chozco/finnet-analytics/blob/main/LICENSE)).
+Redistributions in source or binary form must retain the attribution notices in [`NOTICE`](https://github.com/chozco/finnet-analytics/blob/main/NOTICE) per Section 4(d) of the License.
+If you use or build upon this software in research, benchmarks, or derivative tools, please cite it using the metadata in [`CITATION.cff`](https://github.com/chozco/finnet-analytics/blob/main/CITATION.cff).
