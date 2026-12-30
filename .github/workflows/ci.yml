@@ -26,7 +26,8 @@ jobs:
         # Only packages that are already built: nothing of another project runs while it is installed.
         run: |
           uv sync --locked --no-install-project --no-build
-          uv pip install --no-deps --only-binary :all: dist/*.whl
+          echo "./$(ls dist/*.whl) --hash=sha256:$(sha256sum dist/*.whl | cut -d ' ' -f 1)" > wheel.txt
+          uv pip install --no-deps --only-binary :all: --require-hashes --requirement wheel.txt
       - name: Tests, coverage and example
         run: |
           uv run --no-sync pytest --cov --cov-branch
