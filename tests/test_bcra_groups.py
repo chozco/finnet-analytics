@@ -55,7 +55,7 @@ def test_ac_017_there_is_no_edition_that_early():
     assert groups_on(date(2010, 11, 30)) == (None, {})
 
 
-# The twelve texts, by hand from the logbook, section 4.6, with the upper case of the oldest editions in some.
+# The twelve institutional group labels published across BCRA editions, including uppercase forms from older editions.
 TEXTS = {
     "Públicos": ["BANCOS PÚBLICOS", "Bancos Públicos Nacionales", "Bancos Públicos Provinciales"],
     "Privados nacionales": [

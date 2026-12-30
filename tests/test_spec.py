@@ -1,4 +1,4 @@
-"""The type of a run against the contract 1.1 of the logbook: its schema and its three examples."""
+"""The type of a run against contract 1.1: its JSON Schema and its three examples."""
 
 import hashlib
 import json
@@ -61,7 +61,7 @@ def accepts(document) -> bool:
     return True
 
 
-def test_ac_001_the_copies_are_those_of_the_logbook():
+def test_ac_001_the_copies_have_the_recorded_fingerprints():
     found = {
         path.name: hashlib.sha256(path.read_bytes()).hexdigest()[:16] for path in sorted(FIXTURES.glob("stress-spec*"))
     }

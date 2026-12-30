@@ -1,4 +1,4 @@
-"""The type of a summary against the contract 1.1 of the logbook: its schema and its example, solved by hand."""
+"""The type of a summary against contract 1.1: its JSON Schema and its hand-solved example."""
 
 import hashlib
 import json
@@ -31,7 +31,7 @@ def problems_of(document) -> set[str]:
     return set()
 
 
-def test_ac_001_the_copies_are_those_of_the_logbook():
+def test_ac_001_the_copies_have_the_recorded_fingerprints():
     names = ["ensemble-contagion-summary.example.json", "ensemble-contagion-summary.schema.json"]
     assert [hashlib.sha256((FIXTURES / name).read_bytes()).hexdigest()[:16] for name in names] == ["78400bff00185d5c", "065b0ebede512618"]
 

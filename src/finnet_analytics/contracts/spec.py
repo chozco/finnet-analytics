@@ -1,7 +1,7 @@
 """`StressSpec` 1.1: everything that defines a run, except the balance sheets.
 
-The canonical copy is the JSON Schema of the logbook, in `contracts/`. These types reject what it rejects, also when
-what is wrong is two fields together. What needs the balance sheets, such as a group that is not there, the engine says.
+These types enforce the JSON Schema contract 1.1 of `finnet-core`, rejecting invalid single fields and invalid combinations
+of fields. What needs the balance sheets, such as a group that is not there, the engine checks at run time.
 """
 
 from typing import Annotated, Any, Literal, Self

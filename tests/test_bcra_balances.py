@@ -33,9 +33,9 @@ def balance_of(changes: dict[int, int], base=BASE, repo_collateral=False):
     return bank
 
 
-# Copied by hand from the logbook, section 7 of the document of the BCRA, and not from `accounts.py`. Where the logbook
-# has the start of a code, here there are some accounts that start like that.
-FROM_THE_LOGBOOK = {
+# Independent sample of BCRA account codes per contract field, listed independently of `accounts.py` to cross-check
+# prefix matching against representative chart-of-accounts codes.
+EXPECTED_ACCOUNTS = {
     "interbank_assets_total": "131442 135442 131443 131444 135443 135444 131506 135506",
     "interbank_liabilities_total": "321309 325309 321221 325221 321310 325310 321311 325311",
     "external_deposits": "311106 311711 312106 315711 316106 318106 319106",
@@ -61,7 +61,7 @@ FROM_THE_LOGBOOK = {
     "central_bank_puts": "711035 715035",
 }
 FIELDS_OF = defaultdict(set)
-for name, codes in FROM_THE_LOGBOOK.items():
+for name, codes in EXPECTED_ACCOUNTS.items():
     for code in codes.split():
         FIELDS_OF[int(code)].add(name)
 

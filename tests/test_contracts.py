@@ -1,4 +1,4 @@
-"""The type of the balance sheets against the contract 1.1 of the logbook: its schema and its example."""
+"""The type of the balance sheets against contract 1.1: its JSON Schema and its example."""
 
 import copy
 import inspect
